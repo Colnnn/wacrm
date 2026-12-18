@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import { InboxIdentity, useInboxBrand } from "@/components/inbox-brand";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -36,6 +37,7 @@ function SignupPageInner() {
   // redeem step instead of being dropped on /dashboard.
   const inviteToken = searchParams.get("invite");
   const t = useTranslations("SignupPage");
+  const brand = useInboxBrand();
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -143,18 +145,20 @@ function SignupPageInner() {
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <Card className="w-full max-w-md border-border bg-card">
         <CardHeader className="items-center text-center">
-          <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
-            {inviteToken ? (
-              <UsersRound className="h-6 w-6 text-primary" />
-            ) : (
-              <MessageSquare className="h-6 w-6 text-primary" />
-            )}
-          </div>
+          <InboxIdentity>
+            <span className="mb-2 flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
+              {inviteToken ? (
+                <UsersRound className="h-6 w-6 text-primary" />
+              ) : (
+                <MessageSquare className="h-6 w-6 text-primary" />
+              )}
+            </span>
+          </InboxIdentity>
           <CardTitle className="text-xl text-foreground">
             {inviteToken ? t("titleJoin") : t("title")}
           </CardTitle>
           <CardDescription className="text-muted-foreground">
-            {inviteToken ? t("descJoin") : t("desc")}
+            {inviteToken ? t("descJoin") : brand ? t("descBranded") : t("desc")}
           </CardDescription>
         </CardHeader>
         <CardContent>
