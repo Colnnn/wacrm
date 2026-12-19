@@ -4,6 +4,7 @@ import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit
 import { loadAiConfig } from '@/lib/ai/config'
 import { buildConversationContext } from '@/lib/ai/context'
 import { retrieveKnowledge } from '@/lib/ai/knowledge'
+import { managedIntake, needsPriceReview } from '@/lib/ai/intake-policy'
 import { generateReply } from '@/lib/ai/generate'
 import { buildSystemPrompt } from '@/lib/ai/defaults'
 import { latestUserMessage } from '@/lib/ai/query'
@@ -129,6 +130,8 @@ export async function POST(request: Request) {
       }
     })
 
+    if (managedIntake(accountId) && needsPriceReview(text, messages))
+      return NextResponse.json({ draft: 'Thank you. Our team will review your request.' })
     return NextResponse.json({ draft: text })
   } catch (err) {
     if (err instanceof AiError) {

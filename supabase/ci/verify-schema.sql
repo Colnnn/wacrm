@@ -112,6 +112,9 @@ BEGIN
       'public._bcast_bump(uuid,text,integer)',
       'public.recompute_broadcast_counts(uuid)',
       'public.claim_ai_reply_slot(uuid,integer)',
+      'public.route_ai_handoff(uuid,uuid,uuid,text,text,text)',
+      'public.claim_ai_handoff_ack(uuid,uuid,uuid)',
+      'public.finish_ai_handoff_ack(uuid,uuid,uuid,text)',
       'public.record_webhook_failure(uuid,integer)',
       'public.merge_duplicate_contacts()',
       'public.merge_duplicate_conversations()'

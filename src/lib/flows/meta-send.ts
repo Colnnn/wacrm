@@ -51,6 +51,7 @@ interface EngineSendTargetArgs {
   accountId: string
   conversationId: string
   contactId: string
+  beforeSend?: () => Promise<boolean>
 }
 
 /** Resolve recipient → load credentials → send with phone variants → persist. */
@@ -70,6 +71,8 @@ async function engineSendBase(
   const recipient = await resolveEngineRecipient(db, args)
 
   const creds = await loadAccountMetaCredentials(db, args.accountId)
+
+  if (args.beforeSend && !(await args.beforeSend())) throw new Error('Outbound superseded')
 
   const waMessageId = await sendWithPhoneVariants(
     db,
@@ -105,6 +108,8 @@ interface SendTextEngineArgs {
    *  badges it as an AI reply. Only the auto-reply bot sets this;
    *  deterministic Flow/automation sends leave it false. */
   aiGenerated?: boolean
+  /** Recheck a pending manager acknowledgement immediately before dispatch. */
+  beforeSend?: () => Promise<boolean>
 }
 
 /**
