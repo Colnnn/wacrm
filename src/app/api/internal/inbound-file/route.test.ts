@@ -16,9 +16,10 @@ const metadata = {
   mime: 'image/jpeg', sha256: createHash('sha256').update(bytes).digest('hex'),
 }
 
-function request(token: string = key, url = '') {
+function request(token: string = key, url = '', body?: string) {
   return POST(new Request('https://inbox.example.test/api/internal/inbound-file' + url, {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'X-Inbound-Claim': claim },
+    body,
   }))
 }
 
@@ -42,6 +43,13 @@ it('returns a single verified private original without a browser session', async
   expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes)
   expect(db.rpc).toHaveBeenCalledWith('take_inbound_file', { p_account: account, p_claim: claim })
   expect(db.download.mock.calls[0][0]).toBe('account-' + account + '/inbound/123-image.jpg')
+})
+
+it('accepts an empty POST stream but rejects content before consuming a claim', async () => {
+  expect((await request(key, '', 'x')).status).toBe(400)
+  expect(db.rpc).not.toHaveBeenCalled()
+  expect((await request(key, '', '')).status).toBe(200)
+  expect(db.rpc).toHaveBeenCalledTimes(1)
 })
 
 it('fails closed without both opt-ins, authentication and the one-use claim', async () => {
