@@ -13,6 +13,27 @@ function failure(status: number) {
   return new Response(null, { status, headers: { 'Cache-Control': 'no-store' } })
 }
 
+// Next.js can supply a stream even for a zero-byte POST. Reject actual
+// content without buffering an upload or consuming the one-use claim.
+async function hasEmptyBody(request: Request) {
+  if (!request.body) return true
+  const reader = request.body.getReader()
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) return true
+      if (value.byteLength) {
+        await reader.cancel()
+        return false
+      }
+    }
+  } catch {
+    return false
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 async function readOriginal(stream: ReadableStream<Uint8Array>, expected: string) {
   const reader = stream.getReader()
   const chunks: Uint8Array[] = []
@@ -50,7 +71,7 @@ export async function POST(request: Request) {
   if (Buffer.byteLength(key) !== Buffer.byteLength(supplied) ||
       !timingSafeEqual(Buffer.from(key), Buffer.from(supplied))) return failure(401)
   const ticket = request.headers.get('x-inbound-claim') ?? ''
-  if (!UUID.test(ticket) || request.body || new URL(request.url).search) return failure(400)
+  if (!UUID.test(ticket) || new URL(request.url).search || !(await hasEmptyBody(request))) return failure(400)
 
   try {
     const db = supabaseAdmin()
