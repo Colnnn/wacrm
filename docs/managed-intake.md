@@ -1,12 +1,12 @@
 # Managed AI handoff
 
-Local P5C candidate, 19 December 2026. The feature is disabled by default.
+Managed handoff is disabled by default.
 
 ## Scope and configuration
 
 The account system prompt and knowledge documents describe the business policy. The shared prompt scaffold is unchanged. Configure the existing AI handoff target as the duty manager. The target must be a current responding member of the same workspace. Roles eligible to reply are owner, admin and agent. A viewer cannot receive this handoff. The business designates the manager. Role eligibility alone does not confer that duty.
 
-Only an exact match of the server-side `AI_MANAGED_INTAKE_ACCOUNT_ID` to the workspace ID opts in. A blank value preserves normal behaviour. Use the workspace ID, never a contact, profile, phone number or auth user ID. The local checkouts include no live value. There is one duty manager per configured workspace. This change does not introduce rosters, round robin, CRM owner changes or outbound messages to staff phones.
+Only an exact match of the server-side `AI_MANAGED_INTAKE_ACCOUNT_ID` to the workspace ID opts in. A blank value preserves normal behaviour. Use the workspace ID, never a contact, profile, phone number or auth user ID. There is one duty manager per configured workspace. This change does not introduce rosters, round robin, CRM owner changes or outbound messages to staff phones.
 
 The webhook passes the inbound provider message ID. The existing AI account toggle, active conversation ownership, automations and deterministic flow rules still take priority. Only eligible text turns reach this path. Draft and Playground use the commercial output check without creating assignments or sending messages. A blocked draft becomes a neutral suggestion. A Playground handoff is a signal.
 
@@ -35,13 +35,13 @@ The event reason is a dispatch category (`assistant`, `reply_limit`, `rate_limit
 
 ## Database and integration
 
-- Migration 070 adds row-level security, revokes direct client access to `ai_handoff_events` and grants the three RPCs to the service role. The primary key is the internal UUID of the initiating customer message.
-- Migration 071 retains the invitation redemption safeguard and adds this workspace-owned table to its data check. Compare any later edits to that function before integrating.
-- The restricted Nexus reader can receive only the scoped event’s source ID, reason and acknowledgement ID from this table. The triggering customer message must be in the pinned source. Manager identity, staff prose and the internal summary stay out of extraction. Legacy handoff presence can still trigger review.
+- Migration 071 adds row-level security, revokes direct client access to `ai_handoff_events` and grants the three RPCs to the service role. The primary key is the internal UUID of the initiating customer message.
+- Migration 072 retains the invitation redemption safeguard and adds this workspace-owned table to its data check. Compare any later edits to that function before integrating.
+- Downstream readers should use the source message ID to identify the triggering customer message. Keep staff messages and internal summaries out of customer records.
 - Apply and verify both schema changes in a disposable test environment before enabling any account. Check `supabase/ci/verify-schema.sql` and `supabase/ci/tenant-write-checks.sql`. Run `npm run typecheck`, `npm run lint`, `npm test -- --maxWorkers=3` and the CI build.
 
-## Future controlled rehearsal and rollback
+## Verification and rollback
 
-Use one approved test account, manager and handset. Check a normal price request, explicit request for staff, agent reply during generation, lost target, reply cap, provider error, duplicate webhook, second inbound and ambiguous send. Verify exactly one in-app alert on assignment, no acknowledgement after prior human service and no automated follow-up while assigned. Confirm the actual phone display, delivery status and CRM coordination. Production readiness needs a separate review.
+Use one approved test account, manager and handset. Check a normal price request, explicit request for staff, agent reply during generation, lost target, reply cap, provider error, duplicate webhook, second inbound and ambiguous send. Verify exactly one in-app alert on assignment, no acknowledgement after prior human service and no automated follow-up while assigned. Confirm the actual phone display, delivery status and CRM coordination. Verify the delivery status before rollout.
 
 To stop a rehearsal, pause the sender first and turn off account auto-reply. Reconcile pending acknowledgements and CRM receipts. Remove the opt-in and restore the previous account instructions and knowledge before considering any normal auto-reply restart. Keep existing assignments and evidence. Removing the opt-in alone returns the account to standard bot behaviour. Do not drop history or restart old and new senders together.
