@@ -133,11 +133,18 @@ vi.mock('@supabase/supabase-js', () => ({
                     limit: () =>
                       Promise.resolve({ data: [], error: null }),
                   }),
+                  then: (resolve: (r: unknown) => unknown) =>
+                    resolve({
+                      data: h.state.broadcastRecipient
+                        ? [{ id: h.state.broadcastRecipient.id }]
+                        : [],
+                      error: null,
+                    }),
                 }),
               }),
             }),
             update: (patch: Record<string, unknown>) => ({
-              eq: () => ({
+              in: () => ({
                 in: (_column: string, allowed: string[]) => ({
                   select: () => {
                     const row = h.state.broadcastRecipient
@@ -268,7 +275,7 @@ vi.mock('@/lib/contacts/dedupe', () => ({
 }))
 
 vi.mock('@/lib/whatsapp/webhook-signature', () => ({
-  verifyMetaWebhookSignature: () => true,
+  verifyMetaWebhookSignature: () => ({ secret: 'app-secret', hasOtherApps: false }),
 }))
 vi.mock('@/lib/whatsapp/template-webhook', () => ({
   isTemplateWebhookField: (field: string) =>
@@ -963,6 +970,61 @@ describe('inbound webhook: contact name backfill (#519 regression guard)', () =>
     expect(h.state.contactUpdates).toHaveLength(0)
   })
 
+  it('keeps a saved name when the WhatsApp profile name differs', async () => {
+    mockFindExistingContact.mockResolvedValue({
+      id: 'contact-1',
+      name: 'Ada (VIP, calls Mondays)',
+      phone: '15551230000',
+    })
+
+    await runWebhook()
+
+    expect(h.state.contactUpdates).toHaveLength(0)
+  })
+
+  it('keeps a saved name while still recording the WhatsApp user id', async () => {
+    mockFindExistingContact.mockResolvedValue({
+      id: 'contact-1',
+      name: 'Ada (VIP, calls Mondays)',
+      phone: '15551230000',
+    })
+
+    await runWebhook(
+      { ...TEXT_MESSAGE, from_user_id: 'US.13491208655302741918' },
+      LEGACY_CONTACTS,
+    )
+
+    expect(h.state.contactUpdates).toHaveLength(1)
+    expect(h.state.contactUpdates[0]).toMatchObject({
+      wa_user_id: 'US.13491208655302741918',
+    })
+    expect(h.state.contactUpdates[0]).not.toHaveProperty('name')
+  })
+
+  it('names a contact that only had its phone number as a name', async () => {
+    mockFindExistingContact.mockResolvedValue({
+      id: 'contact-1',
+      name: '+1 555 123 0000',
+      phone: '15551230000',
+    })
+
+    await runWebhook()
+
+    expect(h.state.contactUpdates[0]).toMatchObject({ name: 'Ada' })
+  })
+
+  it('names a contact saved without a name', async () => {
+    mockFindExistingContact.mockResolvedValue({
+      id: 'contact-1',
+      name: null,
+      phone: '15551230000',
+    })
+
+    await runWebhook()
+
+    expect(h.state.contactUpdates[0]).toMatchObject({ name: 'Ada' })
+  })
+
   it('does adopt a username when that is all Meta gives us', async () => {
     mockFindExistingContact.mockResolvedValue({
       id: 'contact-1',
@@ -1052,6 +1114,7 @@ describe('template-lifecycle webhooks: WABA id is threaded to the handler (#534)
       field: 'message_template_status_update',
       value,
       wabaId: 'WABA-1',
+      signer: { secret: 'app-secret', hasOtherApps: false },
     })
     // A template event must not fall through to the messaging branch.
     expect(h.state.upsertCalls).toHaveLength(0)
@@ -1266,7 +1329,7 @@ describe('status webhook: scoped to the receiving number', () => {
     await runStatusWebhook(DELIVERED)
 
     expect(h.state.whatsappConfigLookups).toEqual([
-      { columns: 'account_id', value: 'pn-1' },
+      { columns: '*', value: 'pn-1' },
     ])
     expect(h.applyMessageStatus).toHaveBeenCalledWith(
       expect.anything(),
