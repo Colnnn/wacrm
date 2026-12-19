@@ -2,8 +2,9 @@ import { NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
 import { markRegisteredFromInbound } from '@/lib/whatsapp/registration-from-inbound'
-import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
+import { getMediaUrl } from '@/lib/whatsapp/meta-api'
 import { mirrorInboundMedia } from '@/lib/whatsapp/mirror-inbound-media'
+import { inboundReference, referenceIntake } from '@/lib/ai/inbound-reference'
 import { normalizePhone } from '@/lib/whatsapp/phone-utils'
 import {
   hasUsableIdentity,
@@ -681,6 +682,8 @@ async function processMessage(
     return
   }
 
+  const references = referenceIntake(accountId)
+  let checksum: string | undefined
   // Parse message content based on type
   const {
     contentText,
@@ -693,8 +696,12 @@ async function processMessage(
   } = await parseMessageContent(
     message,
     accessToken,
-    mirrorMedia ? { accountId } : null
+    mirrorMedia ? {
+      accountId,
+      ...(references ? { onStored: (digest: string) => { checksum = digest } } : {}),
+    } : null
   )
+  const source = references ? inboundReference(message, checksum) : null
 
   // Resolve swipe-reply context if present. A missing parent is fine —
   // we just store NULL and the UI renders the message without a quote.
@@ -763,6 +770,7 @@ async function processMessage(
         status: 'delivered',
         created_at: receivedAt,
         reply_to_message_id: replyToInternalId,
+        ...(source ? { inbound_reference: source } : {}),
         // Only populated for content_type='interactive'. Migration 010 added
         // the column; null for every other content_type so existing inserts
         // behave identically.
@@ -952,12 +960,16 @@ async function processMessage(
     }).catch((err) => console.error('[automations] dispatch failed:', err))
   }
 
-  // AI auto-reply. Runs only for plain-text inbound the deterministic
+  // Only genuine text or captions can start a reference-aware turn.
+  const canAnswer = source
+    ? ['text', 'image', 'document'].includes(source.kind) && !source.silent
+    : Boolean(inboundText.trim())
+  // AI auto-reply. Runs only for inbound the deterministic
   // flow runner did NOT consume (flows win over the LLM), and only when
   // the account has enabled it. Awaited inside `after()` (same reason as
   // the webhook dispatch below); `dispatchInboundToAiReply` owns its
   // eligibility gates + try/catch and never throws.
-  if (!contentConsumed && !interactiveReplyId && inboundText.trim()) {
+  if (!contentConsumed && !interactiveReplyId && canAnswer) {
     await dispatchInboundToAiReply({
       accountId,
       conversationId: conversation.id,
@@ -990,7 +1002,7 @@ async function parseMessageContent(
   accessToken: string,
   // Tenancy + opt-out for the media mirror. Null disables mirroring
   // entirely, which is what the account-level toggle does.
-  mirror: { accountId: string } | null
+  mirror: { accountId: string; onStored?: (digest: string) => void } | null
 ): Promise<{
   contentText: string | null
   mediaUrl: string | null
@@ -1049,6 +1061,7 @@ async function parseMessageContent(
           fileSize: info.fileSize,
           fileName,
           messageTimestamp: message.timestamp,
+          ...(mirror.onStored ? { onStored: mirror.onStored } : {}),
         })
         if (mirrored) return mirrored
       }

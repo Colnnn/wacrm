@@ -250,6 +250,16 @@ BEGIN
     RAISE EXCEPTION 'normalize_storage_media_urls triggers are missing — migration 069 did not apply';
   END IF;
 
+  IF to_regclass('public.inbound_reference_reviews') IS NULL
+     OR to_regclass('public.inbound_file_grants') IS NULL
+     OR has_table_privilege('authenticated','public.inbound_reference_reviews','SELECT')
+     OR has_table_privilege('service_role','public.inbound_file_grants','INSERT')
+     OR has_function_privilege('authenticated','public.take_inbound_file(uuid,uuid)','EXECUTE')
+     OR has_function_privilege('anon','public.claim_inbound_turn(uuid,uuid,uuid,text)','EXECUTE')
+     OR has_function_privilege('authenticated','public.inbound_turn_context(uuid,uuid,uuid,text,integer)','EXECUTE')
+     OR NOT has_function_privilege('service_role','public.take_inbound_file(uuid,uuid)','EXECUTE') THEN
+    RAISE EXCEPTION 'inbound reference access is missing or overbroad';
+  END IF;
   RAISE NOTICE 'schema verification passed';
 END
 $$;

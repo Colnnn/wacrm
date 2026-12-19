@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { downloadMedia } from "./meta-api";
 import { extensionForMime } from "@/lib/media/filename";
 import { buildMediaPath, MEDIA_MAX_BYTES } from "@/lib/storage/upload-media";
@@ -47,6 +48,8 @@ export const MIRROR_BUCKET = "chat-media" as const;
 export const MIRROR_FOLDER = "inbound";
 
 export interface MirrorInboundMediaArgs {
+  /** Record integrity only after a successful private upload. */
+  onStored?: (checksum: string) => void;
   /** Service-role `supabase.storage` — RLS is bypassed, MIME/size limits are not. */
   storage: MirrorStorage;
   /** Tenant. Drives the account-scoped path the bucket's policies expect. */
@@ -226,6 +229,7 @@ export async function mirrorInboundMedia(
       return null;
     }
 
+    args.onStored?.(createHash("sha256").update(buffer).digest("hex"));
     return mediaProxyUrl(MIRROR_BUCKET, path);
   } catch (error) {
     console.warn(

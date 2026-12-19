@@ -649,6 +649,29 @@ describe('inbound webhook: inbound media is mirrored (#466)', () => {
     })
   })
 
+  it.each([
+    ['image', { id: '1234567890123456', mime_type: 'image/jpeg' }, true],
+    ['document', { id: '1234567890123456', mime_type: 'application/pdf', filename: 'logo.pdf' }, true],
+    ['document', { id: '1234567890123456', mime_type: 'application/pdf', filename: 'logo.pdf', caption: 'Entrance sign' }, false],
+    ['sticker', { id: '1234567890123456', mime_type: 'image/webp' }, true],
+  ] as const)('captures original %s metadata and dispatches only genuine turns', async (type, media, silent) => {
+    vi.stubEnv('AI_MANAGED_INTAKE_ACCOUNT_ID', 'acc-1')
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', 'acc-1')
+    try {
+      await runWebhook({ ...IMAGE_MESSAGE, type, [type]: media, context: { id: 'late-parent' } })
+      expect(h.state.upsertCalls[0].row.inbound_reference).toMatchObject({
+        kind: type, silent,
+        caption: 'caption' in media ? media.caption : null,
+        filename: 'filename' in media ? media.filename : null,
+        reply_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      })
+      expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(silent ? 0 : 1)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('falls back to the proxy URL when the upload is refused', async () => {
     h.state.storageUploadError = { message: 'mime type not supported' }
 
