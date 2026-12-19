@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
     updatePayload: null as Record<string, unknown> | null,
     updates: [] as { payload: Record<string, unknown>; isNull: string[] }[],
     rpcCalls: [] as { name: string; args: unknown }[],
+    contextRows: [] as { message_id: string; sender_type: string; content: string }[],
     latestInbound: [] as { message_id: string }[],
   },
 }))
@@ -82,6 +83,8 @@ vi.mock('./admin-client', () => ({
     },
     rpc: (name: string, args: unknown) => {
       h.state.rpcCalls.push({ name, args })
+      if (name === 'inbound_turn_context')
+        return Promise.resolve({ data: h.state.contextRows, error: null })
       if (name === 'route_ai_handoff')
         return Promise.resolve({ data: { assigned: true, source_id: 'src-1' }, error: null })
       return Promise.resolve({ data: h.state.claim, error: null })
@@ -252,6 +255,49 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
 })
 
 describe('managed enquiry handoff', () => {
+  it('uses the real caption without a design link and claims at send time', async () => {
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
+    h.state.contextRows = [
+      { message_id: 'first', sender_type: 'customer', content: 'Can quote?' },
+      { message_id: ARGS.inboundMessageId, sender_type: 'customer', content: 'For entrance https://design.example.test/a?token=private' },
+    ]
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.generateReply.mock.calls[0][0].messages).toEqual([
+      { role: 'user', content: 'Can quote?' }, { role: 'user', content: 'For entrance' },
+    ])
+    expect(h.retrieveKnowledge.mock.calls[0].at(-1)).toBe('For entrance')
+    const prompt = h.generateReply.mock.calls[0][0].systemPrompt
+    expect(prompt).toContain('Never claim to have seen')
+    expect(prompt).toContain('Never give a price')
+    expect(h.state.rpcCalls.map(item => item.name)).toEqual(['inbound_turn_context', 'claim_inbound_turn'])
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+  })
+
+  it('routes a caption asking for a person once without forwarding the design link', async () => {
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
+    h.state.contextRows = [{
+      message_id: ARGS.inboundMessageId, sender_type: 'customer',
+      content: 'Can a manager call me? design.example.test/file?key=private',
+    }]
+    h.generateReply.mockResolvedValueOnce({ handoff: true, text: '' })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.rpcCalls.map(item => item.name)).toEqual([
+      'inbound_turn_context', 'route_ai_handoff', 'claim_ai_handoff_ack', 'finish_ai_handoff_ack',
+    ])
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify([h.state.rpcCalls, h.generateReply.mock.calls, h.retrieveKnowledge.mock.calls]))
+      .not.toContain('key=private')
+  })
+
+  it('does not escalate or answer stale text for an empty turn at the cap', async () => {
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
+    h.state.conv!.ai_reply_count = 3
+    h.state.contextRows = [{ message_id: 'earlier', sender_type: 'customer', content: 'Old question' }]
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.rpcCalls.map(item => item.name)).toEqual(['inbound_turn_context'])
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
   beforeEach(() => {
     vi.stubEnv('AI_MANAGED_INTAKE_ACCOUNT_ID', ARGS.accountId)
     h.loadAiConfig.mockResolvedValue(aiConfig({ handoffAgentId: 'manager' }))

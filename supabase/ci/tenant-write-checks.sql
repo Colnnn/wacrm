@@ -177,4 +177,110 @@ BEGIN
 END;
 $$;
 
+DO $$
+DECLARE
+  a uuid := current_setting('ci.account_a')::uuid;
+  b uuid := current_setting('ci.account_b')::uuid;
+  c uuid := 'd0000000-0000-4000-8000-00000000000a';
+  p uuid := 'c0000000-0000-4000-8000-00000000000a';
+  u uuid := 'a0000000-0000-4000-8000-000000000001';
+  src uuid;
+  ticket uuid := gen_random_uuid();
+  history jsonb;
+  tied timestamptz;
+BEGIN
+  UPDATE conversations SET ai_autoreply_disabled=false,assigned_agent_id=NULL WHERE id=c;
+  INSERT INTO messages(conversation_id,message_id,sender_type,content_type,content_text,created_at,inbound_reference)
+    VALUES(c,'caption','customer','document','Artwork',clock_timestamp(),
+      '{"kind":"document","caption":"Artwork","silent":false}');
+  INSERT INTO messages(conversation_id,message_id,sender_type,content_type,media_type,media_url,
+                       created_at,inbound_reference)
+    VALUES(c,'picture','customer','image','image/png','private-file',clock_timestamp(),
+      jsonb_build_object('kind','image','silent',true,'sha256',repeat('a',64))) RETURNING id INTO src;
+  history := inbound_turn_context(a,c,p,'caption',8);
+  IF history->-1->>'content' IS DISTINCT FROM 'Artwork'
+    OR inbound_turn_context(a,c,p,'picture',8) IS NOT NULL
+    OR inbound_turn_context(b,c,p,'caption',8) IS NOT NULL
+    OR NOT claim_inbound_turn(a,c,p,'caption') OR claim_inbound_turn(a,c,p,'caption')
+    OR route_ai_handoff(a,c,p,'caption','assistant','Duplicate') IS NOT NULL THEN
+    RAISE EXCEPTION 'a bare upload suppressed a caption or consumed a reply';
+  END IF;
+  INSERT INTO inbound_file_grants(ticket,account_id,conversation_id,contact_id,source_id,expected_sha256,expires_at)
+    VALUES(ticket,a,c,p,src,repeat('b',64),clock_timestamp()+interval '30 seconds');
+  IF take_inbound_file(a,ticket) IS NOT NULL THEN
+    RAISE EXCEPTION 'a grant accepted changed source content';
+  END IF;
+  ticket := gen_random_uuid();
+  INSERT INTO inbound_file_grants(ticket,account_id,conversation_id,contact_id,source_id,expected_sha256,expires_at)
+    VALUES(ticket,a,c,p,src,repeat('a',64),clock_timestamp()+interval '30 seconds');
+  IF take_inbound_file(b,ticket) IS NOT NULL OR take_inbound_file(a,ticket)->>'path' IS DISTINCT FROM 'private-file'
+    OR take_inbound_file(a,ticket) IS NOT NULL THEN
+    RAISE EXCEPTION 'a file grant was mis-scoped or reusable';
+  END IF;
+  PERFORM review_inbound_reference(a,c,p,src,0,'unavailable');
+  PERFORM review_inbound_reference(a,c,p,src,0,'unavailable');
+  IF (SELECT count(*) FROM notifications WHERE conversation_id=c AND type='reference_review')<>1
+    OR EXISTS (SELECT FROM conversations WHERE id=c AND (assigned_agent_id IS NOT NULL OR ai_autoreply_disabled)) THEN
+    RAISE EXCEPTION 'a copy failure sent duplicate alerts or changed ownership';
+  END IF;
+  tied := clock_timestamp();
+  INSERT INTO messages(id,conversation_id,message_id,sender_type,content_text,created_at,inbound_reference)
+    VALUES('10000000-1000-4000-8000-000000000031',c,'tie-1','customer','Need a sign',tied,'{"kind":"text","silent":false}'),
+          ('10000000-1000-4000-8000-000000000032',c,'tie-2','customer','Can quote?',tied,'{"kind":"text","silent":false}'),
+          ('10000000-1000-4000-8000-000000000033',c,'tie-3','customer',NULL,tied,'{"kind":"image","silent":true}');
+  IF inbound_turn_context(a,c,p,'tie-1',8) IS NOT NULL
+    OR inbound_turn_context(a,c,p,'tie-2',8)->-1->>'content' IS DISTINCT FROM 'Can quote?'
+    OR NOT claim_inbound_turn(a,c,p,'tie-2') OR claim_inbound_turn(a,c,p,'tie-1') THEN
+    RAISE EXCEPTION 'simultaneous text and a silent upload did not yield a single turn';
+  END IF;
+  INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at,inbound_reference)
+    VALUES(c,'ask','customer','Help',clock_timestamp(),'{"kind":"text","silent":false}');
+  INSERT INTO messages(conversation_id,sender_type,sender_id,content_text,created_at)
+    VALUES(c,'agent',u,'Answered',clock_timestamp());
+  IF claim_inbound_turn(a,c,p,'ask') OR inbound_turn_context(a,c,p,'ask',8) IS NOT NULL THEN
+    RAISE EXCEPTION 'a human reply did not supersede a pending answer';
+  END IF;
+END $$;
+
+DO $$
+DECLARE
+  a uuid := current_setting('ci.account_a')::uuid;
+  u uuid := 'a0000000-0000-4000-8000-000000000001';
+  c uuid := gen_random_uuid();
+  p uuid := gen_random_uuid();
+  first_file uuid := gen_random_uuid();
+  second_file uuid := gen_random_uuid();
+BEGIN
+  INSERT INTO contacts(id,user_id,account_id,phone) VALUES(p,u,a,'15550000027');
+  INSERT INTO conversations(id,user_id,account_id,contact_id) VALUES(c,u,a,p);
+  INSERT INTO messages(id,conversation_id,message_id,sender_type,content_type,created_at,inbound_reference)
+    VALUES(first_file,c,'first-file','customer','image',clock_timestamp()-interval '7 minutes',
+           '{"kind":"image","silent":true}'),
+          (second_file,c,'second-file','customer','document',clock_timestamp()-interval '6 minutes',
+           '{"kind":"document","silent":true}');
+  PERFORM review_inbound_reference(a,c,p,first_file,0,'clarify');
+  PERFORM review_inbound_reference(a,c,p,second_file,0,'clarify');
+  IF (SELECT count(*) FROM notifications WHERE conversation_id=c AND user_id=u)<>1
+    OR (SELECT count(*) FROM inbound_reference_reviews WHERE conversation_id=c)<>2
+    OR NOT EXISTS (SELECT FROM conversations WHERE id=c AND ai_autoreply_disabled AND assigned_agent_id=u)
+    OR EXISTS (SELECT FROM ai_handoff_events WHERE conversation_id=c) THEN
+    RAISE EXCEPTION 'a silent batch needs one manager alert and no outbound acknowledgement';
+  END IF;
+
+  c := gen_random_uuid();
+  p := gen_random_uuid();
+  UPDATE ai_configs SET handoff_agent_id=NULL WHERE account_id=a;
+  INSERT INTO contacts(id,user_id,account_id,phone) VALUES(p,u,a,'15550000028');
+  INSERT INTO conversations(id,user_id,account_id,contact_id) VALUES(c,u,a,p);
+  INSERT INTO messages(conversation_id,message_id,sender_type,content_type,created_at,inbound_reference)
+    VALUES(c,'no-responder','customer','image',clock_timestamp()-interval '7 minutes',
+           '{"kind":"image","silent":true}') RETURNING id INTO first_file;
+  PERFORM review_inbound_reference(a,c,p,first_file,0,'clarify');
+  IF NOT EXISTS (SELECT FROM notifications WHERE conversation_id=c AND user_id=u AND type='reference_review')
+    OR EXISTS (SELECT FROM conversations WHERE id=c AND assigned_agent_id IS NOT NULL)
+    OR EXISTS (SELECT FROM ai_handoff_events WHERE conversation_id=c) THEN
+    RAISE EXCEPTION 'an unstaffed reference must stay visible without promising a reply';
+  END IF;
+END $$;
+
 ROLLBACK;

@@ -7,6 +7,12 @@ import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { managedIntake, needsPriceReview } from './intake-policy'
 import { routeManagedHandoff, type HandoffReason } from './managed-handoff'
+import {
+  claimReferenceReply,
+  referenceContext,
+  referenceInstructions,
+  referenceIntake,
+} from './inbound-reference'
 import type { ChatMessage } from './types'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
@@ -95,14 +101,16 @@ export async function dispatchInboundToAiReply(
     // Cheap early-out; the authoritative cap check is the atomic claim
     // below (this read can race a concurrent inbound).
     const managed = managedIntake(accountId)
+    const context = referenceIntake(accountId) ? await referenceContext(db, args) : null
+    if (context && !context.length) return
     const escalate = (reason: HandoffReason, messages: ChatMessage[] = []) =>
       routeManagedHandoff(db, args, reason, conv.ai_reply_count ?? 0, messages)
     if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) {
-      if (managed) await escalate('reply_limit')
+      if (managed) await escalate('reply_limit', context ?? [])
       return
     }
 
-    const messages = await buildConversationContext(db, conversationId)
+    const messages = context ?? await buildConversationContext(db, conversationId)
     if (messages.length === 0) return
 
     // Account-wide throttle on the shared BYO key. The per-conversation
@@ -151,7 +159,7 @@ export async function dispatchInboundToAiReply(
 
     const generated = await generateReply({
       config,
-      systemPrompt,
+      systemPrompt: context ? [systemPrompt, referenceInstructions].join('\n\n') : systemPrompt,
       messages,
     }).catch(async (error) => {
       if (!managed) throw error
@@ -207,6 +215,23 @@ export async function dispatchInboundToAiReply(
       return
     }
 
+    if (context) {
+      // Claim at the send boundary so a human answer during generation wins.
+      let superseded = false
+      try {
+        await engineSendText({
+          accountId, userId: configOwnerUserId, conversationId, contactId, text, aiGenerated: true,
+          beforeSend: async () => {
+            superseded = !(await claimReferenceReply(db, args))
+            return !superseded
+          },
+        })
+      } catch (error) {
+        if (!superseded) throw error
+        await escalate('reply_limit', messages)
+      }
+      return
+    }
     if (
       inboundMessageId &&
       (await hasNewerInbound(db, conversationId, inboundMessageId))
