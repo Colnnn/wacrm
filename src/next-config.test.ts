@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match";
-import nextConfig from "../next.config";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
+import loadConfig from "next/dist/server/config";
+
+// Let Next resolve the production config, including hosting-provider wrappers.
+const config = loadConfig(PHASE_PRODUCTION_BUILD, process.cwd(), { silent: true });
 
 async function cacheControlFor(pathname: string) {
-  const rules = (await nextConfig.headers?.()) ?? [];
+  const { headers } = await config;
+  const rules = (await headers?.()) ?? [];
   const values = rules
     .filter((rule) => getPathMatch(rule.source, { strict: true })(pathname))
     .flatMap((rule) => rule.headers)

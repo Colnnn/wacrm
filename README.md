@@ -173,6 +173,19 @@ Full walkthrough with screenshots:
 > (Vercel, Railway, your own VPS). Hostinger is recommended, not
 > required._
 
+### Optional inbox branding
+
+Set `INBOX_NAME` in the host environment to personalise the sidebar, sign-in
+screens, browser title and team invitations. Use up to 48 characters.
+For a custom logo and favicon, set `INBOX_LOGO_URL` to a public HTTPS URL
+for a square PNG. Browsers load the image directly, so use a trusted host
+and a URL without tokens or query parameters.
+
+Configure both values at build time and runtime, then redeploy. All accounts
+on a deployment share the same branding. The app displays the name and logo
+and provides no editing controls. Changing an account name leaves this
+branding intact. To restore the defaults, unset both values and rebuild.
+
 ## Documentation
 
 Full self-host documentation — Supabase migrations, WhatsApp Business

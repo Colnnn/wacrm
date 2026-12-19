@@ -3,6 +3,8 @@ import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getMessages, getTranslations } from 'next-intl/server';
 import { Inter } from "next/font/google";
 import Script from "next/script";
+import { InboxBrandProvider } from "@/components/inbox-brand";
+import { inboxBrand } from "@/lib/inbox-brand";
 import "./globals.css";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { ThemedToaster } from "@/components/themed-toaster";
@@ -15,6 +17,9 @@ import {
   THEME_IDS,
 } from "@/lib/themes";
 
+const brand = inboxBrand(process.env.INBOX_NAME, process.env.INBOX_LOGO_URL);
+const appName = brand?.name ?? "wacrm";
+
 const inter = Inter({
   variable: "--font-sans",
   subsets: ["latin"],
@@ -24,21 +29,21 @@ export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("Metadata");
   return {
     ...metadata,
-    description: t("description"),
+    description: brand?.name ?? t("description"),
   };
 }
 
 const metadata: Metadata = {
   title: {
-    default: "wacrm",
-    template: "%s — wacrm",
+    default: appName,
+    template: `%s — ${appName}`,
   },
   robots: {
     index: false,
     follow: false,
   },
   icons: {
-    icon: [{ url: "/icon" }],
+    icon: brand?.logoUrl ?? "/icon",
   },
   formatDetection: {
     email: false,
@@ -117,7 +122,9 @@ export default async function RootLayout({
       <body className="min-h-full bg-background text-foreground font-sans">
         <NextIntlClientProvider messages={messages} locale={locale}>
           <ThemeProvider>
-            {children}
+            <InboxBrandProvider brand={brand}>
+              {children}
+            </InboxBrandProvider>
             <ThemedToaster />
           </ThemeProvider>
         </NextIntlClientProvider>
