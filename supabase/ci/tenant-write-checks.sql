@@ -134,4 +134,47 @@ BEGIN
 END;
 $$;
 
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
+DO $$
+DECLARE
+  a uuid := current_setting('ci.account_a')::uuid;
+  other_account uuid := current_setting('ci.account_b')::uuid;
+  manager uuid := 'a0000000-0000-4000-8000-000000000001';
+  thread uuid := 'd0000000-0000-4000-8000-00000000000a';
+  person uuid := 'c0000000-0000-4000-8000-00000000000a';
+  inbound uuid;
+  routed jsonb;
+BEGIN
+  IF has_table_privilege('authenticated','public.ai_handoff_events','SELECT')
+     OR has_table_privilege('anon','public.ai_handoff_events','SELECT') THEN
+    RAISE EXCEPTION 'handoff records are backend-only';
+  END IF;
+  INSERT INTO ai_configs(account_id,provider,model,api_key,is_active,auto_reply_enabled,handoff_agent_id)
+    VALUES(a,'openai','synthetic','synthetic',true,true,manager);
+  INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at)
+    VALUES(thread,'test-inbound','customer','Human please',clock_timestamp()) RETURNING id INTO inbound;
+
+  IF route_ai_handoff(other_account,thread,person,'test-inbound','assistant','test') IS NOT NULL THEN
+    RAISE EXCEPTION 'cross-workspace routing';
+  END IF;
+  routed := route_ai_handoff(a,thread,person,'test-inbound','assistant','test');
+  IF routed IS DISTINCT FROM jsonb_build_object('source_id',inbound,'assigned',true)
+     OR route_ai_handoff(a,thread,person,'test-inbound','assistant','test') IS NOT NULL
+     OR NOT EXISTS (SELECT FROM conversations WHERE id=thread AND ai_autoreply_disabled AND assigned_agent_id=manager)
+     OR (SELECT count(*) FROM notifications WHERE conversation_id=thread AND user_id=manager)<>1 THEN
+    RAISE EXCEPTION 'manager route or notification missing or repeated';
+  END IF;
+  INSERT INTO messages(conversation_id,sender_type,sender_id,content_text,created_at)
+    VALUES(thread,'agent',manager,'Answered',clock_timestamp());
+  IF claim_ai_handoff_ack(a,thread,inbound) THEN
+    RAISE EXCEPTION 'staff response did not suppress the acknowledgement';
+  END IF;
+  IF claim_ai_handoff_ack(a,thread,inbound)
+     OR NOT EXISTS (SELECT FROM ai_handoff_events WHERE source_id=inbound AND ack_state='suppressed') THEN
+    RAISE EXCEPTION 'staff response did not suppress repeat acknowledgements';
+  END IF;
+END;
+$$;
+
 ROLLBACK;

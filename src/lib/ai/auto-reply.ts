@@ -5,6 +5,9 @@ import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
+import { managedIntake, needsPriceReview } from './intake-policy'
+import { routeManagedHandoff, type HandoffReason } from './managed-handoff'
+import type { ChatMessage } from './types'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import {
@@ -40,7 +43,7 @@ interface DispatchArgs {
  *   - AI off / auto-reply disabled for the account
  *   - a human agent is assigned (they own the thread)
  *   - auto-reply was disabled for this conversation (prior handoff)
- *   - the per-conversation reply cap is reached
+ *   - the cap is reached (managed intake routes this to the duty manager)
  *   - there's nothing to reply to
  *
  * The 24h WhatsApp session window is inherently open here — we're
@@ -72,14 +75,14 @@ export async function dispatchInboundToAiReply(
     // avoid double-texting the customer. (Relationship triggers like
     // `first_inbound_message` don't count — they're not per-message
     // auto-responders.)
-    const { data: autoResponders } = await db
+    const { data: autoResponders, error: responderError } = await db
       .from('automations')
       .select('id')
       .eq('account_id', accountId)
       .eq('is_active', true)
       .in('trigger_type', ['new_message_received', 'keyword_match'])
       .limit(1)
-    if (autoResponders && autoResponders.length > 0) return
+    if (responderError || (autoResponders && autoResponders.length > 0)) return
 
     const { data: conv, error: convErr } = await db
       .from('conversations')
@@ -91,7 +94,13 @@ export async function dispatchInboundToAiReply(
     if (conv.ai_autoreply_disabled) return // handed off / turned off here
     // Cheap early-out; the authoritative cap check is the atomic claim
     // below (this read can race a concurrent inbound).
-    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) return
+    const managed = managedIntake(accountId)
+    const escalate = (reason: HandoffReason, messages: ChatMessage[] = []) =>
+      routeManagedHandoff(db, args, reason, conv.ai_reply_count ?? 0, messages)
+    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) {
+      if (managed) await escalate('reply_limit')
+      return
+    }
 
     const messages = await buildConversationContext(db, conversationId)
     if (messages.length === 0) return
@@ -106,6 +115,10 @@ export async function dispatchInboundToAiReply(
       RATE_LIMITS.aiAutoReplyAccount,
     )
     if (!acctLimit.success) {
+      if (managed) {
+        await escalate('rate_limit', messages)
+        return
+      }
       console.warn(
         `[ai auto-reply] account ${accountId} hit the per-account rate limit — skipping this inbound.`,
       )
@@ -136,11 +149,17 @@ export async function dispatchInboundToAiReply(
       knowledge,
     })
 
-    const { text, handoff, usage } = await generateReply({
+    const generated = await generateReply({
       config,
       systemPrompt,
       messages,
+    }).catch(async (error) => {
+      if (!managed) throw error
+      await escalate('provider_error', messages)
+      return null
     })
+    if (!generated) return
+    const { text, handoff, usage } = generated
 
     // Record token spend on the account's BYO key. Fire-and-forget so it
     // never adds latency to the customer-facing send: `logAiUsage`
@@ -156,6 +175,10 @@ export async function dispatchInboundToAiReply(
       usage,
     })
 
+    if (managed && (handoff || !text || needsPriceReview(text, messages))) {
+      await escalate(handoff ? 'assistant' : !text ? 'no_output' : 'quote_guard', messages)
+      return
+    }
     if (handoff || !text) {
       // The model can't (or shouldn't) answer — stop auto-replying on
       // this thread and hand it to a human. We (a) pause the bot here
@@ -211,7 +234,10 @@ export async function dispatchInboundToAiReply(
       console.error('[ai auto-reply] claim_ai_reply_slot failed:', claimErr)
       return
     }
-    if (claimed !== true) return
+    if (claimed !== true) {
+      if (managed) await escalate('reply_limit', messages)
+      return
+    }
 
     await engineSendText({
       accountId,

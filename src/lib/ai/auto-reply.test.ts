@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { AiConfig } from './types'
+import * as limits from '@/lib/rate-limit'
 
 // Shared, hoisted mock state so the module mocks can close over it.
 const h = vi.hoisted(() => ({
@@ -81,6 +82,8 @@ vi.mock('./admin-client', () => ({
     },
     rpc: (name: string, args: unknown) => {
       h.state.rpcCalls.push({ name, args })
+      if (name === 'route_ai_handoff')
+        return Promise.resolve({ data: { assigned: true, source_id: 'src-1' }, error: null })
       return Promise.resolve({ data: h.state.claim, error: null })
     },
   }),
@@ -245,6 +248,74 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
     expect(h.generateReply).not.toHaveBeenCalled()
     expect(h.engineSendText).not.toHaveBeenCalled()
     expect(h.sendTypingIndicator).not.toHaveBeenCalled()
+  })
+})
+
+describe('managed enquiry handoff', () => {
+  beforeEach(() => {
+    vi.stubEnv('AI_MANAGED_INTAKE_ACCOUNT_ID', ARGS.accountId)
+    h.loadAiConfig.mockResolvedValue(aiConfig({ handoffAgentId: 'manager' }))
+    h.engineSendText.mockImplementation(async (args) => {
+      if (args.beforeSend && !(await args.beforeSend())) throw new Error('Superseded')
+      return { whatsapp_message_id: 'ack-id' }
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  it.each(['assistant', 'no_output', 'quote_guard', 'provider_error', 'reply_limit', 'rate_limit'])(
+    'routes %s once and acknowledges only after assignment',
+    async (reason) => {
+      if (reason === 'reply_limit') h.state.conv!.ai_reply_count = 3
+      if (reason === 'rate_limit') {
+        vi.spyOn(limits, 'checkRateLimit').mockReturnValueOnce({
+          success: false, remaining: 0, limit: 30, reset: Date.now() + 1000,
+        })
+      }
+      if (reason === 'provider_error') h.generateReply.mockRejectedValueOnce(new Error('Timeout'))
+      if (reason === 'assistant') h.generateReply.mockResolvedValueOnce({ handoff: true, text: 'unsafe partial' })
+      if (reason === 'no_output') h.generateReply.mockResolvedValueOnce({ handoff: false, text: '' })
+      if (reason === 'quote_guard') h.generateReply.mockResolvedValueOnce({ handoff: false, text: 'I can quote $420.' })
+      await dispatchInboundToAiReply(ARGS)
+      expect(h.state.rpcCalls.map(r => r.name)).toEqual([
+        'route_ai_handoff', 'claim_ai_handoff_ack', 'finish_ai_handoff_ack',
+      ])
+      expect(h.state.rpcCalls[0].args).toMatchObject({
+        p_account: ARGS.accountId, p_conversation: ARGS.conversationId,
+        p_contact: ARGS.contactId, p_inbound: ARGS.inboundMessageId, p_reason: reason,
+      })
+      expect(h.engineSendText).toHaveBeenCalledTimes(1)
+      expect(h.engineSendText.mock.calls[0][0].text).toBe(
+        'Thanks for your message. Someone from our team will get back to you.',
+      )
+      expect(h.state.rpcCalls[2].args).toMatchObject({ p_source: 'src-1', p_outbound: 'ack-id' })
+      if (reason === 'reply_limit' || reason === 'rate_limit') expect(h.generateReply).not.toHaveBeenCalled()
+    },
+  )
+
+  it('suppresses an acknowledgement when a person wins the race', async () => {
+    h.state.claim = false
+    h.generateReply.mockResolvedValueOnce({ handoff: true, text: '' })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.rpcCalls.map(r => r.name)).toEqual(['route_ai_handoff', 'claim_ai_handoff_ack'])
+  })
+
+  it('keeps ordinary quote requests and a customer ceiling in intake', async () => {
+    h.buildConversationContext.mockResolvedValue([{ role: 'user', content: 'Can quote? Below 1k?' }])
+    h.generateReply.mockResolvedValue({ handoff: false, text: 'Your budget is under S$1,000. What size?' })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.rpcCalls.map(r => r.name)).toEqual(['claim_ai_reply_slot'])
+    expect(h.engineSendText).toHaveBeenCalledOnce()
+    expect(h.engineSendText.mock.calls[0][0].text).toContain('under S$1,000')
+  })
+
+  it('does not route a different workspace at the limit', async () => {
+    h.state.conv!.ai_reply_count = 3
+    await dispatchInboundToAiReply({ ...ARGS, accountId: 'other' })
+    expect(h.state.rpcCalls).toHaveLength(0)
+    expect(h.engineSendText).not.toHaveBeenCalled()
   })
 })
 
