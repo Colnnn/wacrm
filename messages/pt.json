@@ -75,7 +75,7 @@
       "title": "Atividade recente",
       "viewAll": "Ver tudo →",
       "noActivity": "Nenhuma atividade ainda",
-      "noActivityHint": "A atividade de mensagens, negócios, disparos e automações aparecerá aqui.",
+      "noActivityHint": "A atividade de mensagens, contatos, disparos e automações aparecerá aqui.",
       "showingOf": "Mostrando {visible} de {totalLoaded}{plus}",
       "show": "Mostrar",
       "timeS": "há {sec}s",
@@ -315,7 +315,7 @@
           }
         },
         "previewTitle": "Seus números vão aparecer aqui",
-        "previewHint": "Quando os clientes começarem a escrever, esta página mostra quem está esperando, a rapidez das respostas da equipe e como estão seus negócios e campanhas.",
+        "previewHint": "Quando os clientes começarem a escrever, esta página mostra quem está esperando, a rapidez das respostas da equipe e como estão suas campanhas.",
         "previewAction": "Abrir caixa de entrada"
       },
       "duration": {

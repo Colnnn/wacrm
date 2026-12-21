@@ -79,6 +79,11 @@ export async function middleware(request: NextRequest) {
     return withRefreshedCookies(NextResponse.redirect(url))
   }
 
+  // Keep old bookmarks usable without loading the pipeline board.
+  if (user && request.nextUrl.pathname === '/pipelines') {
+    return withRefreshedCookies(NextResponse.redirect(new URL('/inbox', request.url)))
+  }
+
   // API routes that need auth (not webhooks)
   if (!user && request.nextUrl.pathname.startsWith('/api/whatsapp/') &&
       !request.nextUrl.pathname.includes('/webhook')) {

@@ -1,7 +1,7 @@
 # wacrm — open-source WhatsApp CRM
 
 > Free, MIT-licensed, self-hosted CRM for WhatsApp® — shared inbox,
-> contacts, sales pipelines, broadcasts, and no-code automations on the
+> contacts, broadcasts, and no-code automations on the
 > official WhatsApp Business API. Fork it, brand it, host it.
 
 **Website and docs: [fabulacrm.tech](https://fabulacrm.tech?utm_source=github&utm_medium=readme)** (formerly wacrm.tech) ·
@@ -56,7 +56,10 @@ the better pick: [wacrm vs Kommo](https://fabulacrm.tech/blog/wacrm-vs-kommo?utm
   agents working one number, per-conversation assignment, status, and
   notes.
 - **Contacts + tags + custom fields**, CSV import, deduplication.
-- **Sales pipelines** (Kanban) with deals linked to conversations.
+- **Deal history** remains available in contact details and the inbox.
+  This fork hides the sales pipeline board and dashboard shortcuts for
+  all roles. Signed-in visits to `/pipelines` redirect to `/inbox`.
+  Existing data, permissions and automations are unchanged.
 - **Broadcasts** with Meta-approved templates, delivery + read
   tracking, per-recipient variable substitution.
 - **No-code automations** — triggers on inbound messages, new
@@ -69,8 +72,8 @@ the better pick: [wacrm vs Kommo](https://fabulacrm.tech/blog/wacrm-vs-kommo?utm
   Add a **knowledge base** (FAQs, policies, product docs) and it
   answers from your own content — hybrid retrieval (Postgres full-text,
   or semantic pgvector when an embeddings key is set).
-- **Real-time dashboard** — response times, daily volume, pipeline
-  value, cross-module activity feed.
+- **Real-time dashboard** — response times, daily volume, and a
+  cross-module activity feed.
 - **Team accounts** — invite teammates by link, role-based access
   (owner / admin / agent / viewer), ownership transfer. Every install
   is account-scoped, so one shared inbox can be staffed by a whole
