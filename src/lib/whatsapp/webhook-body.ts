@@ -1,7 +1,7 @@
 export const MAX_WEBHOOK_BODY_BYTES = 4 * 1024 * 1024
 
 export async function readCappedBody(
-  request: Request,
+  request: Pick<Request, 'headers' | 'body'>,
   maxBytes: number = MAX_WEBHOOK_BODY_BYTES,
 ): Promise<string | null> {
   const declared = Number(request.headers.get('content-length'))
