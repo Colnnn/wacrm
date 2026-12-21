@@ -5,7 +5,6 @@ import { useState } from 'react'
 import {
   MessageSquare,
   UserPlus,
-  Briefcase,
   Radio,
   Zap,
   Inbox,
@@ -27,7 +26,6 @@ type PageSize = (typeof PAGE_SIZES)[number]
 const KIND_ICON: Record<ActivityKind, ComponentType<{ className?: string }>> = {
   message: MessageSquare,
   contact: UserPlus,
-  deal: Briefcase,
   broadcast: Radio,
   automation: Zap,
 }

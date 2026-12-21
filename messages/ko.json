@@ -75,7 +75,7 @@
       "title": "최근 활동",
       "viewAll": "전체 보기 →",
       "noActivity": "아직 활동이 없습니다",
-      "noActivityHint": "메시지, 딜, 브로드캐스트, 자동화 관련 활동이 여기에 표시됩니다.",
+      "noActivityHint": "메시지, 연락처, 브로드캐스트, 자동화 관련 활동이 여기에 표시됩니다.",
       "showingOf": "{totalLoaded}개 중 {visible}개 표시{plus}",
       "show": "표시",
       "timeS": "{sec}초 전",
@@ -315,7 +315,7 @@
           }
         },
         "previewTitle": "여기에 지표가 표시됩니다",
-        "previewHint": "고객이 메시지를 보내기 시작하면 이 페이지에 대기 중인 고객, 팀의 답장 속도, 딜과 캠페인 현황이 표시됩니다.",
+        "previewHint": "고객이 메시지를 보내기 시작하면 이 페이지에 대기 중인 고객, 팀의 답장 속도, 캠페인 현황이 표시됩니다.",
         "previewAction": "인박스 열기"
       },
       "duration": {

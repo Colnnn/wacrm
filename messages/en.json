@@ -75,7 +75,7 @@
       "title": "Recent Activity",
       "viewAll": "View all →",
       "noActivity": "No activity yet",
-      "noActivityHint": "Activity from messages, deals, broadcasts, and automations will appear here.",
+      "noActivityHint": "Activity from messages, contacts, broadcasts, and automations will appear here.",
       "showingOf": "Showing {visible} of {totalLoaded}{plus}",
       "show": "Show",
       "timeS": "{sec}s ago",
@@ -315,7 +315,7 @@
           }
         },
         "previewTitle": "Your numbers will show up here",
-        "previewHint": "Once customers start messaging you, this page shows who is waiting, how fast your team replies, and how your deals and campaigns are doing.",
+        "previewHint": "Once customers start messaging you, this page shows who is waiting, how fast your team replies, and how your campaigns are doing.",
         "previewAction": "Open inbox"
       },
       "duration": {

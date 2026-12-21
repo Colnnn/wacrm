@@ -73,6 +73,19 @@ describe("middleware — refreshed auth cookies survive redirects", () => {
     expect(res.cookies.get(ROTATED.name)?.value).toBe(ROTATED.value);
   });
 
+  it("sends signed-in pipeline bookmarks to Inbox without forwarding filters", async () => {
+    mockUser = { id: "user-1" };
+    refreshedCookies = [ROTATED];
+
+    const res = await middleware(
+      new NextRequest("https://app.test/pipelines?filter=old"),
+    );
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("https://app.test/inbox");
+    expect(res.cookies.get(ROTATED.name)?.value).toBe(ROTATED.value);
+  });
+
   it("carries the rotated token when redirecting an unauth user to /login", async () => {
     mockUser = null;
     // Even on the logged-out path getUser() may emit cookie writes (e.g.
