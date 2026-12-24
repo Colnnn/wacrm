@@ -102,6 +102,41 @@ describe('generateReply — OpenAI', () => {
     expect(opts.headers.Authorization).toBe('Bearer sk-test')
   })
 
+  it('gets two project actions from one native sales reply without merging consecutive customer turns', async () => {
+    const content = JSON.stringify({ reply: 'Where is it?', handoff:false, resolves:false, turns:[
+      { at:1, action:'greeting', name:null }, { at:2, action:'new_project', name:null },
+    ] })
+    const fetchMock = vi.fn().mockResolvedValue(okResponse({
+      choices:[{ finish_reason: 'stop', message:{ content } }], usage:{ prompt_tokens:60, completion_tokens:30 },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await generateReply({
+      config:config(), systemPrompt:'system', salesTurn:{active:false, clarifying:false,quotes:['none','none']},
+      messages:[{role:'user',content:'Hello'}, {role:'user',content:'Please quote a new sign'}],
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({
+      text:'Where is it?', handoff:false, decisions:[{action:'greeting'},{action:'new_project'}],
+      usage:{ totalTokens:90 },
+    })
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.store).toBe(false)
+    expect(body.response_format.json_schema).toMatchObject({name:'sales_reply',strict:true})
+    expect(body.messages).toHaveLength(3)
+  })
+
+  it.each(['length', 'content_filter'])('suppresses a sales response stopped by %s', async (reason) => {
+    const content = JSON.stringify({ reply: 'partial', handoff: false, resolves: false,
+      turns: [{ at: 1, action: 'greeting', name: null }] })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okResponse({
+      choices: [{ finish_reason: reason, message: { content } }],
+    })))
+    await expect(generateReply({
+      config: config(), systemPrompt: 'system', salesTurn: { active: false, clarifying: false, quotes: ['none'] },
+      messages: [{ role: 'user', content: 'Hello' }],
+    })).rejects.toMatchObject({ code: 'empty_response' })
+  })
+
   it('maps a 401 to an invalid_key AiError', async () => {
     vi.stubGlobal(
       'fetch',

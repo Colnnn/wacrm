@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { SalesClaim } from './sales-context'
 import type { ChatMessage } from './types'
 import { buildHandoffSummary } from './handoff'
 import { engineSendText } from '@/lib/flows/meta-send'
@@ -28,14 +29,16 @@ export async function routeManagedHandoff(
   reason: HandoffReason,
   replyCount: number,
   messages: ChatMessage[],
+  claim?: SalesClaim,
 ): Promise<void> {
   if (!args.inboundMessageId) {
     console.error('[ai handoff] missing inbound reference')
     return
   }
   const scope = { p_account: args.accountId, p_conversation: args.conversationId }
-  const { data, error } = await db.rpc('route_ai_handoff', {
+  const { data, error } = await db.rpc(claim ? 'route_project_handoff' : 'route_ai_handoff', {
     ...scope,
+    ...claim,
     p_contact: args.contactId,
     p_inbound: args.inboundMessageId,
     p_reason: reason,

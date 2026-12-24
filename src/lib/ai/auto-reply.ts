@@ -5,6 +5,8 @@ import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
+import { salesInstructions } from './sales-projects'
+import { salesContext, claimSalesReply, recordSalesReply, type SalesClaim } from './sales-context'
 import { managedIntake, needsPriceReview } from './intake-policy'
 import { routeManagedHandoff, type HandoffReason } from './managed-handoff'
 import {
@@ -101,10 +103,17 @@ export async function dispatchInboundToAiReply(
     // Cheap early-out; the authoritative cap check is the atomic claim
     // below (this read can race a concurrent inbound).
     const managed = managedIntake(accountId)
-    const context = referenceIntake(accountId) ? await referenceContext(db, args) : null
+    const references = referenceIntake(accountId)
+    const useProjects = references && config.provider === 'openai'
+    const escalate = (reason: HandoffReason, messages: ChatMessage[] = [], claim?: SalesClaim) =>
+      routeManagedHandoff(db, args, reason, conv.ai_reply_count ?? 0, messages, claim)
+    const sales = useProjects ? await salesContext(db, args).catch(async () => {
+      await escalate('provider_error')
+      return null
+    }) : null
+    if (useProjects && !sales) return
+    const context = sales?.messages ?? (references ? await referenceContext(db, args) : null)
     if (context && !context.length) return
-    const escalate = (reason: HandoffReason, messages: ChatMessage[] = []) =>
-      routeManagedHandoff(db, args, reason, conv.ai_reply_count ?? 0, messages)
     if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) {
       if (managed) await escalate('reply_limit', context ?? [])
       return
@@ -154,12 +163,15 @@ export async function dispatchInboundToAiReply(
     const systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
+      sales: Boolean(sales),
       knowledge,
     })
 
     const generated = await generateReply({
       config,
-      systemPrompt: context ? [systemPrompt, referenceInstructions].join('\n\n') : systemPrompt,
+      systemPrompt: [systemPrompt, context && referenceInstructions, sales && salesInstructions(sales.turn)]
+        .filter(Boolean).join('\n\n'),
+      ...(sales && { salesTurn: sales.turn }),
       messages,
     }).catch(async (error) => {
       if (!managed) throw error
@@ -183,8 +195,15 @@ export async function dispatchInboundToAiReply(
       usage,
     })
 
+    const claim = sales && generated.decisions ? {
+      p_limit: sales.p_limit, p_revision: sales.p_revision, p_decisions: generated.decisions,
+    } : undefined
+    if (sales && !claim) {
+      await escalate('provider_error', messages)
+      return
+    }
     if (managed && (handoff || !text || needsPriceReview(text, messages))) {
-      await escalate(handoff ? 'assistant' : !text ? 'no_output' : 'quote_guard', messages)
+      await escalate(handoff ? 'assistant' : !text ? 'no_output' : 'quote_guard', messages, claim)
       return
     }
     if (handoff || !text) {
@@ -219,13 +238,14 @@ export async function dispatchInboundToAiReply(
       // Claim at the send boundary so a human answer during generation wins.
       let superseded = false
       try {
-        await engineSendText({
+        const sent = await engineSendText({
           accountId, userId: configOwnerUserId, conversationId, contactId, text, aiGenerated: true,
           beforeSend: async () => {
-            superseded = !(await claimReferenceReply(db, args))
+            superseded = !(claim ? await claimSalesReply(db, args, claim) : await claimReferenceReply(db, args))
             return !superseded
           },
         })
+        if (claim) await recordSalesReply(db, args, sent.whatsapp_message_id)
       } catch (error) {
         if (!superseded) throw error
         await escalate('reply_limit', messages)

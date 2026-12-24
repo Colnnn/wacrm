@@ -260,6 +260,23 @@ BEGIN
      OR NOT has_function_privilege('service_role','public.take_inbound_file(uuid,uuid)','EXECUTE') THEN
     RAISE EXCEPTION 'inbound reference access is missing or overbroad';
   END IF;
+  IF to_regclass('inbound_intake.links') IS NULL
+    OR to_regprocedure('public.inbound_project_context(uuid,uuid,uuid,text,int)') IS NULL
+    OR to_regprocedure('public.record_project_reply(uuid,uuid,uuid,text,text)') IS NULL
+    OR to_regprocedure('public.claim_project_reply(uuid,uuid,uuid,text,int,text,jsonb)') IS NULL
+    OR to_regprocedure('public.route_project_handoff(uuid,uuid,uuid,text,int,text,jsonb,text,text)') IS NULL
+    OR has_schema_privilege('authenticated','inbound_intake','USAGE')
+    OR has_table_privilege('service_role','inbound_intake.links','INSERT')
+    OR EXISTS (
+      SELECT FROM pg_proc f JOIN pg_namespace ns ON ns.oid=f.pronamespace
+      WHERE ns.nspname='public' AND f.proname IN
+        ('inbound_project_context','claim_project_reply','record_project_reply','route_project_handoff')
+      AND (has_function_privilege('anon',f.oid,'EXECUTE')
+        OR has_function_privilege('authenticated',f.oid,'EXECUTE')
+        OR NOT has_function_privilege('service_role',f.oid,'EXECUTE'))
+    ) THEN
+    RAISE EXCEPTION 'sales project access is missing or overbroad';
+  END IF;
   RAISE NOTICE 'schema verification passed';
 END
 $$;

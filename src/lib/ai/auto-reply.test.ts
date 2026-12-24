@@ -83,9 +83,13 @@ vi.mock('./admin-client', () => ({
     },
     rpc: (name: string, args: unknown) => {
       h.state.rpcCalls.push({ name, args })
+      if (name === 'inbound_project_context') return Promise.resolve({ data: {
+        history: h.state.contextRows, revision: 'b'.repeat(64), active: true, clarifying: false,
+        quotes: h.state.contextRows.map(() => 'none'),
+      }, error: null })
       if (name === 'inbound_turn_context')
         return Promise.resolve({ data: h.state.contextRows, error: null })
-      if (name === 'route_ai_handoff')
+      if (name === 'route_ai_handoff' || name === 'route_project_handoff')
         return Promise.resolve({ data: { assigned: true, source_id: 'src-1' }, error: null })
       return Promise.resolve({ data: h.state.claim, error: null })
     },
@@ -257,11 +261,14 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
 describe('managed enquiry handoff', () => {
   it('uses the real caption without a design link and claims at send time', async () => {
     vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
+    h.generateReply.mockResolvedValueOnce({ text: 'Where?', handoff: false,
+      decisions: [{ action: 'new_project' }, { action: 'continue_project' }] })
     h.state.contextRows = [
       { message_id: 'first', sender_type: 'customer', content: 'Can quote?' },
       { message_id: ARGS.inboundMessageId, sender_type: 'customer', content: 'For entrance https://design.example.test/a?token=private' },
     ]
     await dispatchInboundToAiReply(ARGS)
+    expect(h.generateReply.mock.calls[0][0].salesTurn).toEqual({ active: true, clarifying: false, quotes: ['none', 'none'] })
     expect(h.generateReply.mock.calls[0][0].messages).toEqual([
       { role: 'user', content: 'Can quote?' }, { role: 'user', content: 'For entrance' },
     ])
@@ -269,7 +276,11 @@ describe('managed enquiry handoff', () => {
     const prompt = h.generateReply.mock.calls[0][0].systemPrompt
     expect(prompt).toContain('Never claim to have seen')
     expect(prompt).toContain('Never give a price')
-    expect(h.state.rpcCalls.map(item => item.name)).toEqual(['inbound_turn_context', 'claim_inbound_turn'])
+    expect(h.state.rpcCalls.map(item => item.name)).toEqual(['inbound_project_context', 'claim_project_reply', 'record_project_reply'])
+    expect(h.state.rpcCalls[2].args).toMatchObject({ p_inbound: ARGS.inboundMessageId, p_outbound: 'ack-id' })
+    expect(h.state.rpcCalls[1].args).toMatchObject({ p_revision: 'b'.repeat(64),
+      p_decisions: [{ action: 'new_project' }, { action: 'continue_project' }] })
+    expect(h.engineSendText.mock.calls[0][0].text).toBe('Where?')
     expect(h.engineSendText).toHaveBeenCalledTimes(1)
   })
 
@@ -279,14 +290,46 @@ describe('managed enquiry handoff', () => {
       message_id: ARGS.inboundMessageId, sender_type: 'customer',
       content: 'Can a manager call me? design.example.test/file?key=private',
     }]
-    h.generateReply.mockResolvedValueOnce({ handoff: true, text: '' })
+    h.generateReply.mockResolvedValueOnce({ handoff: true, text: '', decisions: [{ action:'continue_project' }] })
     await dispatchInboundToAiReply(ARGS)
     expect(h.state.rpcCalls.map(item => item.name)).toEqual([
-      'inbound_turn_context', 'route_ai_handoff', 'claim_ai_handoff_ack', 'finish_ai_handoff_ack',
+      'inbound_project_context', 'route_project_handoff', 'claim_ai_handoff_ack', 'finish_ai_handoff_ack',
     ])
     expect(h.engineSendText).toHaveBeenCalledTimes(1)
     expect(JSON.stringify([h.state.rpcCalls, h.generateReply.mock.calls, h.retrieveKnowledge.mock.calls]))
       .not.toContain('key=private')
+  })
+
+  it('withholds unstructured sales output and hands over without creating a guessed link', async () => {
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
+    h.state.contextRows = [{ message_id: ARGS.inboundMessageId, sender_type: 'customer', content: 'Hello' }]
+    h.generateReply.mockResolvedValueOnce({ text: 'Unverified response', handoff: false })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.generateReply).toHaveBeenCalledOnce()
+    expect(h.state.rpcCalls.map(item => item.name)).toEqual([
+      'inbound_project_context', 'route_ai_handoff', 'claim_ai_handoff_ack', 'finish_ai_handoff_ack',
+    ])
+    expect(h.state.rpcCalls[1].args).toMatchObject({ p_reason: 'provider_error' })
+    expect(h.engineSendText.mock.calls[0][0].text).not.toContain('Unverified response')
+  })
+
+  it('does not record a reply when the project claim was superseded', async () => {
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
+    h.state.contextRows = [{ message_id: ARGS.inboundMessageId, sender_type: 'customer', content: 'Hello' }]
+    h.state.claim = false
+    h.generateReply.mockResolvedValueOnce({ text: 'Where?', handoff: false, decisions: [{ action: 'greeting' }] })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.rpcCalls.map(item => item.name)).not.toContain('record_project_reply')
+    expect(h.generateReply).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the caption path for other providers without requesting project decisions', async () => {
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
+    h.state.contextRows = [{ message_id: ARGS.inboundMessageId, sender_type: 'customer', content: 'A photo' }]
+    h.loadAiConfig.mockResolvedValueOnce(aiConfig({ provider: 'anthropic' }))
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.rpcCalls.map(item => item.name)).toEqual(['inbound_turn_context', 'claim_inbound_turn'])
+    expect(h.generateReply.mock.calls[0][0].salesTurn).toBeUndefined()
   })
 
   it('does not escalate or answer stale text for an empty turn at the cap', async () => {
@@ -294,7 +337,7 @@ describe('managed enquiry handoff', () => {
     h.state.conv!.ai_reply_count = 3
     h.state.contextRows = [{ message_id: 'earlier', sender_type: 'customer', content: 'Old question' }]
     await dispatchInboundToAiReply(ARGS)
-    expect(h.state.rpcCalls.map(item => item.name)).toEqual(['inbound_turn_context'])
+    expect(h.state.rpcCalls.map(item => item.name)).toEqual(['inbound_project_context'])
     expect(h.generateReply).not.toHaveBeenCalled()
     expect(h.engineSendText).not.toHaveBeenCalled()
   })

@@ -3,6 +3,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { aiContextMessageLimit } from './defaults'
 import { managedIntake } from './intake-policy'
 import type { ChatMessage } from './types'
+import { referenceText } from './reference-text'
+export { referenceText, referenceInstructions } from './reference-text'
 
 interface Source {
   type: string
@@ -16,24 +18,6 @@ export function referenceIntake(accountId: string): boolean {
   return managedIntake(accountId) && process.env.INBOUND_REFERENCE_ACCOUNT_ID === accountId
 }
 
-export const referenceInstructions = [
-  'You only receive text, including any captions the customer wrote.',
-  'Never claim to have seen, read, checked or opened a file, image or link.',
-  'Ask for missing details in words. Never infer specifications or measurements from an attachment.',
-  'For an ordinary quote request, gather the requirements one question at a time.',
-  'Never give a price, estimate or quotation. A person prepares the quote.',
-].join(' ')
-
-// Links stay in Inbox. Only the surrounding customer wording is useful to a model.
-export function referenceText(input: string | null | undefined): string {
-  return (input ?? '')
-    .replace(/(?:[a-z][a-z0-9+.-]{0,31}:\/\/|www\.|(?:[\p{L}\d-]{1,63}\.)+[\p{L}]{2,24}[/?#])\S*/giu, ' ')
-    // Omit short bracketed attribution tags from the customer wording.
-    .replace(/\[[A-Z]{2,3}:[^\]\r\n]*(?:\]|$)/gim, ' ')
-    .replace(/[ \t]+/g, ' ')
-    .trim()
-}
-
 export function inboundReference(message: Source, checksum?: string) {
   const kind = message.type
   const caption = kind === 'document' ? message.document?.caption : kind === 'image' ? message.image?.caption : null
@@ -41,6 +25,7 @@ export function inboundReference(message: Source, checksum?: string) {
   const text = kind === 'text' ? message.text?.body : caption
   return {
     kind,
+    project_version: 1,
     caption: caption || null,
     filename: filename?.split(/[\\/]/).pop()?.replace(/[\p{Cc}\p{Cf}]/gu, '').trim() || null,
     sha256: checksum ?? null,
@@ -56,7 +41,7 @@ interface InboundTurn {
   inboundMessageId?: string
 }
 
-function scope(args: InboundTurn) {
+export function scope(args: InboundTurn) {
   return {
     p_account: args.accountId, p_conversation: args.conversationId,
     p_contact: args.contactId, p_inbound: args.inboundMessageId,

@@ -10,7 +10,10 @@ import { generateOpenAi } from './providers/openai'
 import { generateOpenAiCompatible } from './providers/openai-compatible'
 import { generateAnthropic } from './providers/anthropic'
 
+import { parseSalesReply, type SalesTurn } from './sales-projects'
+
 export interface GenerateArgs {
+  salesTurn?: SalesTurn
   config: AiConfig
   /** Fully-built system prompt (see `buildSystemPrompt`). */
   systemPrompt: string
@@ -38,7 +41,8 @@ export async function generateReply(args: GenerateArgs): Promise<GenerateResult>
   let result: { text: string; usage: AiUsage | null }
   switch (config.provider) {
     case 'openai':
-      result = await generateOpenAi(providerArgs)
+      result = await generateOpenAi(args.salesTurn ? { ...providerArgs, sales: true } : providerArgs)
+      if (args.salesTurn) return parseSalesReply(result.text, messages, args.salesTurn, result.usage)
       break
     case 'openai_compatible':
       result = await generateOpenAiCompatible(providerArgs)
