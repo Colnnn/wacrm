@@ -291,6 +291,7 @@ DECLARE
   p uuid := 'c0000000-0000-4000-8000-00000000000a';
   u uuid := 'a0000000-0000-4000-8000-000000000001';
   meta jsonb := '{"kind":"text","silent":false,"project_version":1}';
+  image_meta jsonb := '{"kind":"image","silent":true,"project_version":1}';
   -- Keep synthetic messages ordered even when multiple inserts share a clock tick.
   started_at timestamptz := clock_timestamp();
   first_job uuid;
@@ -393,6 +394,53 @@ BEGIN
       WHERE m.message_id='sales-unquoted') THEN
     RAISE EXCEPTION 'a bare photo cannot choose between projects by recency';
   END IF;
+
+  -- The bot answers the current job. A customer sends a batch with no captions
+  -- or WhatsApp replies, then sends a separate text. Keep the first job intact.
+  INSERT INTO messages(conversation_id,message_id,sender_type,ai_generated,content_text,created_at)
+    VALUES(c,'sales-request','bot',true,'Can you share the site photos and artwork?',started_at + interval '1 second');
+  IF record_project_reply(a,c,p,'sales-next','sales-request') IS NOT TRUE THEN
+    RAISE EXCEPTION 'could not pair the current project exchange';
+  END IF;
+  SELECT ai_reply_count INTO n FROM conversations WHERE id=c;
+  INSERT INTO messages(conversation_id,message_id,sender_type,content_type,created_at,inbound_reference)
+    VALUES(c,'site-east','customer','image',started_at + interval '10 seconds',image_meta),
+          (c,'site-west','customer','image',started_at + interval '10 seconds',image_meta),
+          (c,'site-front','customer','image',started_at + interval '11 seconds',image_meta),
+          (c,'site-art','customer','document',started_at + interval '12 seconds',
+            '{"kind":"document","filename":"artwork.pdf","silent":true,"project_version":1}');
+  IF (SELECT count(*) FROM inbound_intake.links l JOIN messages m ON m.id=l.source_id
+      WHERE m.message_id IN ('site-east','site-west','site-front','site-art')
+        AND l.kind='file' AND l.anchor=second_job)<>4
+     OR (SELECT count(*) FROM inbound_intake.links WHERE anchor=first_job)<>4
+     OR (SELECT ai_reply_count FROM conversations WHERE id=c)<>n THEN
+    RAISE EXCEPTION 'a plain file batch did not stay on the confirmed project or consumed a reply';
+  END IF;
+  INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at,inbound_reference)
+    VALUES(c,'site-here','customer','Here',started_at + interval '13 seconds',meta);
+  state := inbound_project_context(a,c,p,'site-here',20);
+  IF state->'quotes' IS DISTINCT FROM '["none"]'::jsonb
+     OR claim_project_reply(a,c,p,'site-here',20,state->>'revision','[{"action":"continue_project"}]') IS NOT TRUE THEN
+    RAISE EXCEPTION 'a file batch interfered with the next customer message';
+  END IF;
+  INSERT INTO messages(conversation_id,message_id,sender_type,ai_generated,content_text,created_at)
+    VALUES(c,'site-ack','bot',true,'Thanks. What size do you need?',started_at + interval '14 seconds');
+  IF record_project_reply(a,c,p,'site-here','site-ack') IS NOT TRUE THEN
+    RAISE EXCEPTION 'could not record the reply after the upload';
+  END IF;
+
+  UPDATE conversations SET ai_autoreply_disabled=true,assigned_agent_id=u WHERE id=c;
+  INSERT INTO messages(conversation_id,message_id,sender_type,content_type,created_at,inbound_reference)
+    VALUES(c,'site-paused','customer','image',started_at + interval '15 seconds',image_meta);
+  UPDATE conversations SET ai_autoreply_disabled=false,assigned_agent_id=NULL WHERE id=c;
+  INSERT INTO messages(conversation_id,message_id,sender_type,content_type,created_at,inbound_reference)
+    VALUES(c,'site-late','customer','image',started_at + interval '31 minutes',image_meta);
+  IF EXISTS (SELECT FROM inbound_intake.links l JOIN messages m ON m.id=l.source_id
+      WHERE m.message_id IN ('sales-unquoted','site-paused','site-late')) THEN
+    RAISE EXCEPTION 'a pending, paused or stale exchange must not claim a file';
+  END IF;
+  started_at := started_at + interval '31 minutes';
+
   -- A late bot response still belongs to its original inbound. The quiet
   -- upload following an older quote is left for review, never guessed.
   INSERT INTO messages(conversation_id,message_id,sender_type,ai_generated,content_text,created_at)
@@ -420,6 +468,21 @@ BEGIN
       WHERE m.message_id='sales-ambiguous-photo') THEN
     RAISE EXCEPTION 'a bare photo following an older quote needs review';
   END IF;
+  INSERT INTO messages(conversation_id,message_id,sender_type,ai_generated,content_text,created_at)
+    VALUES(c,'older-reply','bot',true,'Thanks for the update',started_at + interval '1 second');
+  IF record_project_reply(a,c,p,'sales-quoted','older-reply') IS NOT TRUE THEN
+    RAISE EXCEPTION 'missing reply to the quoted older job';
+  END IF;
+  INSERT INTO messages(conversation_id,message_id,sender_type,content_type,created_at,inbound_reference,reply_to_message_id)
+    VALUES(c,'after-older','customer','image',started_at + interval '2 seconds',image_meta,NULL),
+          (c,'explicit-older','customer','image',started_at + interval '3 seconds',image_meta,photo);
+  IF EXISTS (SELECT FROM inbound_intake.links l JOIN messages m ON m.id=l.source_id
+      WHERE m.message_id='after-older')
+     OR NOT EXISTS (SELECT FROM inbound_intake.links l JOIN messages m ON m.id=l.source_id
+      WHERE m.message_id='explicit-older' AND l.anchor=first_job AND l.kind='file') THEN
+    RAISE EXCEPTION 'an older quote must direct only its own upload';
+  END IF;
+  started_at := started_at + interval '4 seconds';
   INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at,inbound_reference)
     VALUES(c,'sales-stale','customer','Check the first site',started_at + interval '13 milliseconds',meta);
   state := inbound_project_context(a,c,p,'sales-stale',20);

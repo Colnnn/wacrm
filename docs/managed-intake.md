@@ -48,7 +48,7 @@ To stop a rehearsal, pause the sender first and turn off account auto-reply. Rec
 
 ## Optional customer references
 
-Apply migrations 073 through 076 in order before setting `INBOUND_REFERENCE_ACCOUNT_ID` to the managed workspace ID. This is a server setting. Existing rows keep their original meaning. The webhook marks new customer messages with the original media type, actual caption, document name and a hash of any quoted provider message. A successful private media mirror supplies the content checksum.
+Apply migrations 073 through 077 in order before setting `INBOUND_REFERENCE_ACCOUNT_ID` to the managed workspace ID. This is a server setting. Existing rows keep their original meaning. The webhook marks new customer messages with the original media type, actual caption, document name and a hash of any quoted provider message. A successful private media mirror supplies the content checksum.
 
 - A genuine caption can ask for help or supply missing details. A filename, sticker, bare upload or link by itself does not start an automatic reply. Silent uploads leave an unanswered request eligible. Context and the final send claim use the same message order and human ownership checks.
 - In automatic replies, keep raw links out of retrieval and generation. The assistant has text only. Ask for missing information and leave pricing and visual review to a person.
@@ -89,10 +89,9 @@ reply paths. Drafts and the Playground cannot create links.
    bot response with its exact inbound message. A natural name answer stores
    a position in the customer message only when it follows a linked question
    on that job. Verify the name independently before using it downstream.
-5. Silent uploads need no sales call. A verified quote can identify either
-   project. A preceding linked exchange is sufficient only with a single
-   project. With several projects, leave an unquoted upload for review and
-   ask the customer to use WhatsApp **Reply** on the relevant message.
+5. Silent uploads need no sales call. A verified WhatsApp **Reply** can
+   identify either project. In a single-project chat, a linked customer turn
+   within 24 hours remains sufficient.
 
 The private `inbound_intake.links` table is unavailable to browser roles and
 direct service-role writes. The four public RPCs are service-role only. Existing
@@ -106,6 +105,20 @@ chat with a distinct job, an explicit quote back to the first photo, a correctio
 and a repeated webhook. Verify that no customer reply contains control fields and
 a manager taking over suppresses pending work. Keep historical links and
 receipts if rolling back. Stop an incompatible reader until versions agree.
+
+### Ordinary photos and documents in returning chats
+
+Apply migration 077 after 076 to enable this behaviour for new uploads.
+When a chat has several projects, the customer can send a batch of uncaptioned
+photos and PDFs without using **Reply**. The latest customer turn must be
+unquoted and linked to the same job as the assistant's recorded answer.
+Each file must arrive within 30 minutes of that answer. Another plain file
+does not extend the window.
+
+An unanswered clarification, a quoted file, a staff message or an unrelated
+bot reply interrupts the exchange. Paused, assigned and closed chats do not
+auto-link uploads. Leave unmatched files in Inbox for review. Applying 077
+preserves existing links and does not backfill earlier uploads.
 
 ## Optional enquiry extraction
 
