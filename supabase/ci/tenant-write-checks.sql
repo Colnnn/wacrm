@@ -291,6 +291,8 @@ DECLARE
   p uuid := 'c0000000-0000-4000-8000-00000000000a';
   u uuid := 'a0000000-0000-4000-8000-000000000001';
   meta jsonb := '{"kind":"text","silent":false,"project_version":1}';
+  -- Keep synthetic messages ordered even when multiple inserts share a clock tick.
+  started_at timestamptz := clock_timestamp();
   first_job uuid;
   second_job uuid;
   photo uuid;
@@ -301,7 +303,7 @@ BEGIN
   UPDATE conversations SET ai_autoreply_disabled=false,assigned_agent_id=NULL,ai_reply_count=0 WHERE id=c;
   UPDATE ai_configs SET auto_reply_max_per_conversation=15,handoff_agent_id=u WHERE account_id=a;
   INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at,inbound_reference)
-    VALUES(c,'sales-open','customer','An illuminated logo',clock_timestamp(),meta) RETURNING id INTO first_job;
+    VALUES(c,'sales-open','customer','An illuminated logo',started_at,meta) RETURNING id INTO first_job;
   state := inbound_project_context(a,c,p,'sales-open',20);
   IF state IS NULL OR inbound_project_context(b,c,p,'sales-open',20) IS NOT NULL
      OR claim_project_reply(a,c,p,'sales-open',20,'stale','[{"action":"new_project"}]')
@@ -322,10 +324,10 @@ BEGIN
     RAISE EXCEPTION 'duplicate project reply or partially committed action';
   END IF;
   INSERT INTO messages(conversation_id,message_id,sender_type,content_type,created_at,inbound_reference)
-    VALUES(c,'sales-photo','customer','image',clock_timestamp(),
+    VALUES(c,'sales-photo','customer','image',started_at + interval '1 milliseconds',
       '{"kind":"image","silent":true,"project_version":1}') RETURNING id INTO photo;
   INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at,inbound_reference)
-    VALUES(c,'sales-time','customer','What is your lead time?',clock_timestamp(),meta);
+    VALUES(c,'sales-time','customer','What is your lead time?',started_at + interval '2 milliseconds',meta);
   state := inbound_project_context(a,c,p,'sales-time',20);
   answer := route_project_handoff(a,c,p,'sales-time',20,state->>'revision',
     '[{"action":"continue_project"}]','assistant','Test');
@@ -333,37 +335,49 @@ BEGIN
      OR (SELECT count(*) FROM inbound_intake.links WHERE anchor=first_job)<>3 THEN
     RAISE EXCEPTION 'lost handoff or attachment association';
   END IF;
+  IF claim_ai_handoff_ack(a,c,(answer->>'source_id')::uuid) IS NOT TRUE THEN
+    RAISE EXCEPTION 'could not claim the handoff acknowledgement';
+  END IF;
+  INSERT INTO messages(conversation_id,message_id,sender_type,ai_generated,content_text,created_at)
+    VALUES(c,'sales-ack','bot',true,'A team member will follow up.',started_at + interval '3 milliseconds');
+  IF finish_ai_handoff_ack(a,c,(answer->>'source_id')::uuid,'sales-ack') IS NOT TRUE THEN
+    RAISE EXCEPTION 'could not confirm the handoff acknowledgement';
+  END IF;
   UPDATE conversations SET ai_autoreply_disabled=false,assigned_agent_id=NULL WHERE id=c;
   INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at,inbound_reference)
-    VALUES(c,'sales-question','customer','I need a new one',clock_timestamp(),meta) RETURNING id INTO second_job;
+    VALUES(c,'sales-question','customer','I need a new one',started_at + interval '4 milliseconds',meta) RETURNING id INTO second_job;
   state := inbound_project_context(a,c,p,'sales-question',20);
+  IF state->'history'->-2->>'message_id' IS DISTINCT FROM 'sales-ack' THEN
+    RAISE EXCEPTION 'resumed sales history lost the acknowledged handoff';
+  END IF;
   IF NOT claim_project_reply(a,c,p,'sales-question',20,state->>'revision','[{"action":"clarify"}]') THEN
     RAISE EXCEPTION 'could not start clarification';
   END IF;
   INSERT INTO messages(conversation_id,message_id,sender_type,ai_generated,content_text,created_at)
-    VALUES(c,'sales-clarify','bot',true,'Is that another site?',clock_timestamp());
+    VALUES(c,'sales-clarify','bot',true,'Is that another site?',started_at + interval '5 milliseconds');
   IF record_project_reply(b,c,p,'sales-question','sales-clarify')
      OR NOT record_project_reply(a,c,p,'sales-question','sales-clarify') THEN
     RAISE EXCEPTION 'clarification answer must refer to its own inbound and workspace';
   END IF;
   INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at,inbound_reference)
-    VALUES(c,'sales-new','customer','A separate location',clock_timestamp(),meta);
+    VALUES(c,'sales-new','customer','A separate location',started_at + interval '6 milliseconds',meta);
   state := inbound_project_context(a,c,p,'sales-new',20);
   IF state->>'clarifying' IS DISTINCT FROM 'true'
      OR NOT claim_project_reply(a,c,p,'sales-new',20,state->>'revision','[{"action":"new_project","resolve":true}]') THEN
     RAISE EXCEPTION 'unconfirmed or missing second project';
   END IF;
   INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at,inbound_reference,reply_to_message_id)
-    VALUES(c,'sales-fix','customer','Please change that logo',clock_timestamp(),meta,photo);
+    VALUES(c,'sales-fix','customer','Please change that logo',started_at + interval '7 milliseconds',meta,photo);
   state := inbound_project_context(a,c,p,'sales-fix',20);
   IF state->'quotes' IS DISTINCT FROM '["older"]'::jsonb
      OR NOT claim_project_reply(a,c,p,'sales-fix',20,state->>'revision','[{"action":"correction"}]') THEN
     RAISE EXCEPTION 'unresolved quote on an older project';
   END IF;
   INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at,inbound_reference)
-    VALUES(c,'sales-next','customer','The second location needs two',clock_timestamp(),meta);
+    VALUES(c,'sales-next','customer','The second location needs two',started_at + interval '8 milliseconds',meta);
   state := inbound_project_context(a,c,p,'sales-next',20);
   IF state->'history' @> '[{"message_id":"sales-open"}]'::jsonb
+     OR state->'history' @> '[{"message_id":"sales-ack"}]'::jsonb
      OR NOT state->'history' @> '[{"message_id":"sales-new"}]'::jsonb
      OR NOT claim_project_reply(a,c,p,'sales-next',20,state->>'revision','[{"action":"continue_project"}]') THEN
     RAISE EXCEPTION 'missing continuation after quoted correction';
@@ -372,10 +386,17 @@ BEGIN
     OR (SELECT count(*) FROM inbound_intake.links WHERE anchor=first_job)<>4 THEN
     RAISE EXCEPTION 'a quoted correction changed the active project';
   END IF;
+  INSERT INTO messages(conversation_id,message_id,sender_type,content_type,created_at,inbound_reference)
+    VALUES(c,'sales-unquoted','customer','image',started_at + interval '9 milliseconds',
+      '{"kind":"image","silent":true,"project_version":1}');
+  IF EXISTS (SELECT FROM inbound_intake.links l JOIN messages m ON m.id=l.source_id
+      WHERE m.message_id='sales-unquoted') THEN
+    RAISE EXCEPTION 'a bare photo cannot choose between projects by recency';
+  END IF;
   -- A late bot response still belongs to its original inbound. The quiet
   -- upload following an older quote is left for review, never guessed.
   INSERT INTO messages(conversation_id,message_id,sender_type,ai_generated,content_text,created_at)
-    VALUES(c,'sales-delayed','bot',true,'We updated the earlier logo',clock_timestamp());
+    VALUES(c,'sales-delayed','bot',true,'We updated the earlier logo',started_at + interval '10 milliseconds');
   IF NOT record_project_reply(a,c,p,'sales-fix','sales-delayed') THEN
     RAISE EXCEPTION 'late reply registration failed';
   END IF;
@@ -384,7 +405,7 @@ BEGIN
     RAISE EXCEPTION 'late reply was associated by arrival order';
   END IF;
   INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at,inbound_reference)
-    VALUES(c,'sales-quoted','customer','Again on the other job',clock_timestamp(),
+    VALUES(c,'sales-quoted','customer','Again on the other job',started_at + interval '11 milliseconds',
       meta || jsonb_build_object('reply_hash',encode(sha256(convert_to('sales-photo','UTF8')),'hex')));
   state := inbound_project_context(a,c,p,'sales-quoted',20);
   IF state->'quotes' IS DISTINCT FROM '["older"]'::jsonb
@@ -393,14 +414,14 @@ BEGIN
     RAISE EXCEPTION 'a hashed reply reference must stay on the quoted job';
   END IF;
   INSERT INTO messages(conversation_id,message_id,sender_type,content_type,created_at,inbound_reference)
-    VALUES(c,'sales-ambiguous-photo','customer','image',clock_timestamp(),
+    VALUES(c,'sales-ambiguous-photo','customer','image',started_at + interval '12 milliseconds',
       '{"kind":"image","silent":true,"project_version":1}');
   IF EXISTS (SELECT FROM inbound_intake.links l JOIN messages m ON m.id=l.source_id
       WHERE m.message_id='sales-ambiguous-photo') THEN
     RAISE EXCEPTION 'a bare photo following an older quote needs review';
   END IF;
   INSERT INTO messages(conversation_id,message_id,sender_type,content_text,created_at,inbound_reference)
-    VALUES(c,'sales-stale','customer','Check the first site',clock_timestamp(),meta);
+    VALUES(c,'sales-stale','customer','Check the first site',started_at + interval '13 milliseconds',meta);
   state := inbound_project_context(a,c,p,'sales-stale',20);
   UPDATE conversations SET assigned_agent_id=u WHERE id=c;
   SELECT count(*) INTO n FROM inbound_intake.links;

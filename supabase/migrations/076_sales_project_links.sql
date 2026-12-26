@@ -102,6 +102,18 @@ BEGIN
         SELECT FROM public.messages r JOIN inbound_intake.links l ON l.source_id=r.id
         WHERE r.conversation_id=c AND l.conversation_id=c AND l.anchor=target
           AND r.message_id=h.entry->>'message_id' AND l.fingerprint=inbound_intake.fingerprint(r)
+      )
+      -- A managed handoff records its acknowledgement on the event, not as
+      -- an ordinary project reply. Keep it with its question after Resume AI.
+      OR EXISTS (
+        SELECT FROM public.ai_handoff_events e
+          JOIN public.messages ack ON ack.id=e.ack_message_id AND ack.conversation_id=c
+          JOIN inbound_intake.links l ON l.source_id=e.source_id AND l.conversation_id=c
+          JOIN public.messages r ON r.id=l.source_id AND r.conversation_id=c
+        WHERE (e.account_id,e.conversation_id,e.contact_id)=(a,c,p) AND e.ack_state='sent'
+          AND ack.message_id=h.entry->>'message_id' AND ack.sender_type='bot' AND ack.ai_generated
+          AND ack.status IN ('sent','delivered','read')
+          AND l.anchor=target AND l.fingerprint=inbound_intake.fingerprint(r)
       );
   state := jsonb_build_object('history',history,'turns',turns,'anchor',active,'pending',pending);
   RETURN state || jsonb_build_object('revision',encode(sha256(convert_to(state::text,'UTF8')),'hex'));
@@ -141,12 +153,12 @@ BEGIN
         AND NOT (p.sender_type='bot' AND p.ai_generated)
         AND NOT coalesce((p.inbound_reference->>'silent')::boolean,false)
       ORDER BY p.created_at DESC,p.id DESC LIMIT 1;
-    -- A quoted correction to an older project does not make that project
-    -- active. A later bare upload could refer to either job, so leave it out.
-    IF target IS DISTINCT FROM (SELECT l.anchor FROM inbound_intake.links l
+    -- Recency alone cannot choose between projects. An explicit reply above
+    -- can still attach a file to either job, including the older one.
+    IF EXISTS (SELECT FROM inbound_intake.links l
         JOIN public.messages r ON r.id=l.source_id WHERE l.conversation_id=m.conversation_id
-        AND l.kind='start' AND (r.created_at,r.id)<(m.created_at,m.id)
-        ORDER BY r.created_at DESC,r.id DESC LIMIT 1) THEN RETURN; END IF;
+        AND l.kind='start' AND l.anchor<>target
+        AND (r.created_at,r.id)<(m.created_at,m.id)) THEN RETURN; END IF;
   END IF;
   IF target IS NOT NULL THEN
     INSERT INTO inbound_intake.links(source_id,conversation_id,anchor,kind,fingerprint)

@@ -69,7 +69,9 @@ reply paths. Drafts and the Playground cannot create links.
 1. The webhook marks eligible incoming messages. `inbound_project_context` checks
    the workspace, participant, open conversation and latest unanswered message.
    It selects the relevant project history, a possible clarification and the
-   unanswered customer turns. An explicit quote may address an older project.
+   unanswered customer turns. After Resume AI, the history includes a sent
+   handoff acknowledgement only for the project that triggered it. An explicit
+   quote may address an older project.
 2. The existing automatic reply request returns visible text, a handoff flag
    and one decision for each new customer message. The model can start, continue,
    correct, confirm, ask for clarification or recognise a greeting. It supplies
@@ -87,9 +89,10 @@ reply paths. Drafts and the Playground cannot create links.
    bot response with its exact inbound message. A natural name answer stores
    a position in the customer message only when it follows a linked question
    on that job. Verify the name independently before using it downstream.
-5. Silent uploads need no sales call. A matching quote or the preceding linked
-   exchange can identify the project. Unclear or conflicting files stay for
-   review. Never attach a file to a deal based solely on recency.
+5. Silent uploads need no sales call. A verified quote can identify either
+   project. A preceding linked exchange is sufficient only with a single
+   project. With several projects, leave an unquoted upload for review and
+   ask the customer to use WhatsApp **Reply** on the relevant message.
 
 The private `inbound_intake.links` table is unavailable to browser roles and
 direct service-role writes. The four public RPCs are service-role only. Existing
