@@ -4,7 +4,7 @@ Managed handoff is disabled by default.
 
 ## Scope and configuration
 
-The account system prompt and knowledge documents describe the business policy. The shared prompt scaffold is unchanged. Configure the existing AI handoff target as the duty manager. The target must be a current responding member of the same workspace. Roles eligible to reply are owner, admin and agent. A viewer cannot receive this handoff. The business designates the manager. Role eligibility alone does not confer that duty.
+The account system prompt and knowledge documents describe the business policy. The shared prompt includes the structured sales instructions only for the managed OpenAI path described below. Configure the existing AI handoff target as the duty manager. The target must be a current responding member of the same workspace. Roles eligible to reply are owner, admin and agent. A viewer cannot receive this handoff. The business designates the manager. Role eligibility alone does not confer that duty.
 
 Only an exact match of the server-side `AI_MANAGED_INTAKE_ACCOUNT_ID` to the workspace ID opts in. A blank value preserves normal behaviour. Use the workspace ID, never a contact, profile, phone number or auth user ID. There is one duty manager per configured workspace. This change does not introduce rosters, round robin, CRM owner changes or outbound messages to staff phones.
 
@@ -48,7 +48,7 @@ To stop a rehearsal, pause the sender first and turn off account auto-reply. Rec
 
 ## Optional customer references
 
-Apply migrations 073 through 075 together before setting `INBOUND_REFERENCE_ACCOUNT_ID` to the managed workspace ID. This is a server setting. Existing rows keep their original meaning. The webhook marks new customer messages with the original media type, actual caption, document name and a hash of any quoted provider message. A successful private media mirror supplies the content checksum.
+Apply migrations 073 through 076 in order before setting `INBOUND_REFERENCE_ACCOUNT_ID` to the managed workspace ID. This is a server setting. Existing rows keep their original meaning. The webhook marks new customer messages with the original media type, actual caption, document name and a hash of any quoted provider message. A successful private media mirror supplies the content checksum.
 
 - A genuine caption can ask for help or supply missing details. A filename, sticker, bare upload or link by itself does not start an automatic reply. Silent uploads leave an unanswered request eligible. Context and the final send claim use the same message order and human ownership checks.
 - In automatic replies, keep raw links out of retrieval and generation. The assistant has text only. Ask for missing information and leave pricing and visual review to a person.
@@ -57,6 +57,55 @@ Apply migrations 073 through 075 together before setting `INBOUND_REFERENCE_ACCO
 - The private review operation groups unresolved files in the existing notification list. A delayed copy error leaves the current assignee and customer replies alone. A clarification may assign an unanswered thread to the configured responder and pause automatic replies. Without a responder, an owner or admin can review the alert. The integration cannot send a customer message through this operation.
 
 The migrations grant no direct client access to the claim and review tables. The invitation guard includes both tables. Exercise the normal schema and tenant checks, the webhook, automatic reply tests and file route tests in an isolated workspace. To stop reads, stop the issuer, revoke its outstanding claims and remove the independent read key. Keep the workspace opt-in in place if caption-aware intake should continue.
+
+## Project links in a managed conversation
+
+Apply migration 076 before releasing the new webhook. The existing managed intake
+and reference settings must both select this account. Use the native OpenAI
+provider and a chat model that supports strict JSON schema output. No additional
+hosting setting or provider key is needed. Other providers keep their existing
+reply paths. Drafts and the Playground cannot create links.
+
+1. The webhook marks eligible incoming messages. `inbound_project_context` checks
+   the workspace, participant, open conversation and latest unanswered message.
+   It selects the relevant project history, a possible clarification and the
+   unanswered customer turns. After Resume AI, the history includes a sent
+   handoff acknowledgement only for the project that triggered it. An explicit
+   quote may address an older project.
+2. The existing automatic reply request returns visible text, a handoff flag
+   and one decision for each new customer message. The model can start, continue,
+   correct, confirm, ask for clarification or recognise a greeting. It supplies
+   no project identifiers. The application uses only the visible text for
+   ordinary delivery. An invalid or truncated response goes to the managed
+   handoff path. The structured fields contribute to the same reply token usage.
+3. `claim_project_reply` or `route_project_handoff` rechecks the conversation
+   and history version under lock. It records the decisions in the same
+   transaction as the reply slot or manager handoff. The opening customer row
+   identifies the project. An unanswered clarification has no target. An
+   explicit answer can resolve it once. A quote must stay in this conversation
+   and never switches the active project. Unquoted replies use the active job
+   within 24 hours. A burst of more than 12 unclaimed turns requires review.
+4. After a successful send, `record_project_reply` associates the persisted
+   bot response with its exact inbound message. A natural name answer stores
+   a position in the customer message only when it follows a linked question
+   on that job. Verify the name independently before using it downstream.
+5. Silent uploads need no sales call. A verified quote can identify either
+   project. A preceding linked exchange is sufficient only with a single
+   project. With several projects, leave an unquoted upload for review and
+   ask the customer to use WhatsApp **Reply** on the relevant message.
+
+The private `inbound_intake.links` table is unavailable to browser roles and
+direct service-role writes. The four public RPCs are service-role only. Existing
+messages retain their previous meaning. There is no bulk backfill. Coordinate
+the external reader upgrade before enabling the new flow. The reader must
+validate its own workspace, source, qualification rules and delivery receipts.
+
+Exercise `supabase/ci/verify-schema.sql` and `supabase/ci/tenant-write-checks.sql`
+in an isolated database. Include a handoff with an incomplete job, a resumed
+chat with a distinct job, an explicit quote back to the first photo, a correction
+and a repeated webhook. Verify that no customer reply contains control fields and
+a manager taking over suppresses pending work. Keep historical links and
+receipts if rolling back. Stop an incompatible reader until versions agree.
 
 ## Optional enquiry extraction
 

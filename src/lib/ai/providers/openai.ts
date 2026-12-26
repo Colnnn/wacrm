@@ -7,6 +7,7 @@ import {
   toNetworkError,
   type ProviderArgs,
 } from './shared'
+import { salesFormat } from '../sales-projects'
 import { getT } from '@/lib/i18n/translate'
 
 const t = getT('LibErrors')
@@ -14,7 +15,7 @@ const t = getT('LibErrors')
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions'
 
 interface OpenAiResponse {
-  choices?: { message?: { content?: string } }[]
+  choices?: { finish_reason?: string; message?: { content?: string; refusal?: string } }[]
   usage?: {
     prompt_tokens?: number
     completion_tokens?: number
@@ -27,7 +28,7 @@ interface OpenAiResponse {
  * Returns the raw assistant text + token usage (handoff parsing happens
  * in `generateReply`).
  */
-export async function generateOpenAi(args: ProviderArgs): Promise<ProviderResult> {
+export async function generateOpenAi(args: ProviderArgs & { sales?: boolean }): Promise<ProviderResult> {
   const { apiKey, model, systemPrompt, messages, timeoutMs } = args
 
   let res: Response
@@ -42,8 +43,9 @@ export async function generateOpenAi(args: ProviderArgs): Promise<ProviderResult
         model,
         messages: [
           { role: 'system', content: systemPrompt },
-          ...mergeConsecutive(messages),
+          ...(args.sales ? messages : mergeConsecutive(messages)),
         ],
+        ...(args.sales ? { response_format: salesFormat, store: false } : {}),
         max_completion_tokens: MAX_OUTPUT_TOKENS,
       }),
       signal: AbortSignal.timeout(timeoutMs),
@@ -57,8 +59,10 @@ export async function generateOpenAi(args: ProviderArgs): Promise<ProviderResult
   }
 
   const data = (await res.json().catch(() => null)) as OpenAiResponse | null
-  const text = data?.choices?.[0]?.message?.content
-  if (!text || typeof text !== 'string' || !text.trim()) {
+  const choice = data?.choices?.[0]
+  const text = choice?.message?.content
+  if (!text || typeof text !== 'string' || !text.trim() ||
+      (args.sales && (choice?.finish_reason !== 'stop' || choice.message?.refusal))) {
     throw new AiError(t('ai.emptyResponse', { provider: 'OpenAI' }), {
       code: 'empty_response',
     })
