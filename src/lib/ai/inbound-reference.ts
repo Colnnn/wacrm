@@ -8,6 +8,7 @@ export { referenceText, referenceInstructions } from './reference-text'
 
 interface Source {
   type: string
+  unsupported?: { type?: string }
   text?: { body: string }
   image?: { caption?: string }
   document?: { caption?: string; filename?: string }
@@ -20,11 +21,15 @@ export function referenceIntake(accountId: string): boolean {
 
 export function inboundReference(message: Source, checksum?: string) {
   const kind = message.type
+  const subtype = message.unsupported?.type
   const caption = kind === 'document' ? message.document?.caption : kind === 'image' ? message.image?.caption : null
   const filename = kind === 'document' ? message.document?.filename : null
   const text = kind === 'text' ? message.text?.body : caption
   return {
     kind,
+    ...(kind === 'unsupported' && {
+      unsupported_type: typeof subtype === 'string' && /^[a-z0-9_-]{1,64}$/i.test(subtype) ? subtype : null,
+    }),
     project_version: 1,
     caption: caption || null,
     filename: filename?.split(/[\\/]/).pop()?.replace(/[\p{Cc}\p{Cf}]/gu, '').trim() || null,

@@ -74,6 +74,7 @@ interface WhatsAppMessage {
   from_parent_user_id?: string
   timestamp: string
   type: string
+  unsupported?: { type?: string }
   text?: { body: string }
   image?: { id: string; mime_type: string; caption?: string }
   video?: { id: string; mime_type: string; caption?: string }
@@ -702,6 +703,13 @@ async function processMessage(
     } : null
   )
   const source = references ? inboundReference(message, checksum) : null
+
+  // Each file arrives separately. Saving the album wrapper as a customer
+  // message would interrupt the recorded exchange used to link those files.
+  if (source?.unsupported_type === 'album' && !message.context?.id) {
+    console.info('[webhook] Skipped WhatsApp album wrapper')
+    return
+  }
 
   // Resolve swipe-reply context if present. A missing parent is fine —
   // we just store NULL and the UI renders the message without a quote.
