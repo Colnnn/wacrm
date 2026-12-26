@@ -613,6 +613,69 @@ describe('inbound webhook: unsupported messages keep Meta’s reason', () => {
     })
   })
 
+  it('ignores an album wrapper but mirrors all four files in the managed conversation', async () => {
+    vi.stubEnv('AI_MANAGED_INTAKE_ACCOUNT_ID', 'acc-1')
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', 'acc-1')
+    try {
+      const messages = [
+        { ...unsupported, unsupported: { type: 'album' } },
+        ...['document', 'image', 'image', 'image'].map((type, i) => ({
+          id: `wamid.FILE${i}`,
+          from: unsupported.from,
+          timestamp: '1700000001',
+          type,
+          [type]: {
+            id: `123456789012345${i}`,
+            mime_type: i === 0 ? 'application/pdf' : 'image/jpeg',
+            ...(i === 0 && { filename: 'drawing.pdf' }),
+          },
+        })),
+      ]
+      const value = { metadata: { phone_number_id: 'pn-1' }, contacts: LEGACY_CONTACTS, messages }
+      await POST(signedPost(JSON.stringify({ entry: [{ changes: [{ field: 'messages', value }] }] })))
+      for (const cb of h.state.afterCallbacks) await cb()
+
+      expect(h.state.upsertCalls.map(({ row }) => row.content_type)).toEqual([
+        'document', 'image', 'image', 'image',
+      ])
+      expect(h.state.storageUploads).toHaveLength(4)
+      expect(h.state.rpcCalls.filter(call => call.name === 'bump_conversation_on_inbound')).toHaveLength(4)
+      expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+      expect(h.dispatchInboundToFlows).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each([
+    { subtype: undefined, quoted: false },
+    { subtype: 'poll_creation', quoted: false },
+    { subtype: 'album', quoted: true },
+    { subtype: 'album-extra', quoted: false },
+  ])('keeps other unsupported notices ($subtype, quoted=$quoted)', async ({ subtype, quoted }) => {
+    vi.stubEnv('AI_MANAGED_INTAKE_ACCOUNT_ID', 'acc-1')
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', 'acc-1')
+    try {
+      await runWebhook({
+        ...unsupported,
+        unsupported: subtype ? { type: subtype } : undefined,
+        context: quoted ? { id: 'parent' } : undefined,
+      })
+      expect(h.state.upsertCalls[0].row).toMatchObject({
+        error_code: 131051,
+        inbound_reference: { kind: 'unsupported', silent: false, unsupported_type: subtype ?? null },
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('preserves album notifications for accounts outside managed intake', async () => {
+    await runWebhook({ ...unsupported, unsupported: { type: 'album' } })
+    expect(h.state.upsertCalls[0].row).toMatchObject({ error_code: 131051 })
+    expect(h.state.upsertCalls[0].row).not.toHaveProperty('inbound_reference')
+  })
+
   it('leaves the error columns null for an ordinary text message', async () => {
     await runWebhook()
 

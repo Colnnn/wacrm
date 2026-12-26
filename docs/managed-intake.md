@@ -120,6 +120,13 @@ bot reply interrupts the exchange. Paused, assigned and closed chats do not
 auto-link uploads. Leave unmatched files in Inbox for review. Applying 077
 preserves existing links and does not backfill earlier uploads.
 
+For managed uploads the webhook skips an unquoted `unsupported` notification
+only when `unsupported.type` is `album`. The individual photos and documents
+still pass through the usual checks. The runtime log records the skipped
+wrapper without message or customer details. Other unsupported messages
+retain their reason and any valid subtype in Inbox. A generic error code
+alone cannot identify an album.
+
 ## Optional enquiry extraction
 
 The workspace owner can use the same encrypted OpenAI chat key for structured enquiry extraction. Save it in **AI Agents → Setup**. The active workspace must use the native OpenAI provider. The key needs access to the configured chat model and to `gpt-6.2-sol` via the Responses API. Extraction uses a separate, fixed model policy. Updating the chat key applies to the next request. The optional embeddings key is independent.
