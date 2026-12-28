@@ -6,8 +6,8 @@ customer data. The link `/privacy#data-deletion` opens the deletion instructions
 
 Review the full text in [the route](../src/app/privacy/route.ts) with the
 organisation responsible for the data. The template assumes a single Singapore
-business and number, project quotations, OpenAI text processing, staff follow-up,
-customer records, referral information, overseas processing and email handling of
+business and number, project quotations, AI text processing, staff follow-up,
+customer records, referral information, international transfers and email handling of
 privacy requests. Verify that use is limited to the stated service and legal
 purposes, that access and private file storage match the notice, and that any
 marketing or attribution practices are covered. Check the actual providers,
@@ -27,6 +27,8 @@ monitored privacy email and notice revision date. Redeploy or restart with
 the new setting. Check both URLs in a signed-out window and verify the email
 link before submitting them in Meta. Removing the variable disables the page
 after restart. Keep the policy publicly available while the app uses it.
+When revising the policy, update the `updated` value and explain any significant
+changes to data use or sharing on the page.
 
 ### Typography
 

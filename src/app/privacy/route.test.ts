@@ -42,6 +42,20 @@ it('serves the policy, deletion target and email link in one public document', a
   expect(html).toContain('/policy-type/ibm-plex-mono-latin-400-normal.woff2');
 });
 
+it('describes provider roles and keeps the deletion instructions under Your rights', async () => {
+  vi.stubEnv('INBOX_PRIVACY_NOTICE', JSON.stringify(notice));
+  const html = await GET().text();
+  expect(html).toContain('Our AI provider');
+  expect(html).not.toMatch(/\b(?:OpenAI|Meta)\b/);
+  expect(html).toContain('href="#transfers">International transfers</a>');
+  expect(html).toContain('href="#changes">Changes to this policy</a>');
+  expect(html).toContain('href="#data-deletion">Your rights</a>');
+  const rights = html.match(/<section id="data-deletion"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+  expect(rights).toContain('<h2>Your rights</h2>');
+  expect(rights).toContain('How to request deletion of your data');
+  expect(rights).toContain('mailto:privacy@example.com?subject=WhatsApp%20data%20deletion');
+});
+
 it('uses only same-origin font paths in the public document', async () => {
   const fonts = {
     regular: 'https://assets.example.com/book.woff',

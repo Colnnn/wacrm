@@ -41,15 +41,16 @@ export function GET() {
       src: url("/notice-fonts/bold.woff") format("woff");
     }` : '';
   const contents = `<nav class="links" aria-label="Policy sections">
-        <a href="#privacy-policy">Overview</a>
-        <a href="#usage">How we use your information</a>
-        <a href="#collection">Information we receive</a>
-        <a href="#assistance">AI and human review</a>
-        <a href="#sharing">Confidentiality and access</a>
-        <a href="#transfers">Overseas processing</a>
-        <a href="#retention">Record retention</a>
-        <a href="#data-deletion">Request data deletion</a>
-        <a href="#contact">Your choices and contact</a>
+        <a href="#privacy-policy">Your privacy</a>
+        <a href="#usage">How we support your project</a>
+        <a href="#collection">What you share with us</a>
+        <a href="#assistance">How AI helps you</a>
+        <a href="#sharing">Who can see your information</a>
+        <a href="#transfers">International transfers</a>
+        <a href="#retention">How long we keep your data</a>
+        <a href="#data-deletion">Your rights</a>
+        <a href="#changes">Changes to this policy</a>
+        <a href="#contact">Contact us</a>
       </nav>`;
   const html = `<!doctype html>
 <html lang="en-SG">
@@ -106,7 +107,7 @@ export function GET() {
     details { display: none }
     aside span, footer { color: #6a635d }
     article { color: #65636d; counter-reset: topic }
-    h1, h2, strong { color: #211f26 }
+    h1, h2, h3, strong { color: #211f26 }
     h1 { font-size: clamp(2rem, 3.4vw, 2.4rem); margin: 0 0 1rem }
     .intro { font-size: 1.25rem; line-height: 1.75 }
     small, h2::before {
@@ -121,6 +122,7 @@ export function GET() {
       letter-spacing: -.05em; text-wrap: balance; counter-increment: topic;
     }
     h2::before { content: counter(topic, decimal-leading-zero); flex: none; white-space: nowrap }
+    h3 { font-size: 1.25rem; font-weight: 500; line-height: 1.4; letter-spacing: -.05em; margin: 1.5rem 0 .75rem }
     h2:target, section:target h2 { color: #963420 }
     p, ol { margin: 0 }
     p + p, ol + p { margin-top: 1rem }
@@ -140,13 +142,14 @@ export function GET() {
       .links a { padding-block: .65rem }
       .intro { font-size: 1rem }
       h2 { font-size: 1.375rem }
+      h3 { font-size: 1.125rem }
     }
     @media print {
       body, main { font-size: 11pt; background: white }
       .layout { display: block; padding: 0 }
       .banner, .contact, aside, details, footer { display: none }
       .bar { width: auto }
-      h2 { break-after: avoid }
+      h2, h3 { break-after: avoid }
       section { break-inside: avoid }
     }
   </style>
@@ -175,11 +178,11 @@ export function GET() {
         to handle your enquiry, deliver and support the services you request,
         and meet our legal obligations.</p>
       <small>Last updated · ${updated}</small>
-      <p class="scope">This policy covers conversations with us on WhatsApp at
-        <strong>${number}</strong>. We manage these conversations through our
-        business inbox using the Meta app <strong>${app}</strong>.</p>
+      <p class="scope">This policy applies when you contact us on WhatsApp at
+        <strong>${number}</strong>. Our team manages your messages through
+        our business inbox using <strong>${app}</strong>.</p>
 
-      <h2 id="usage">How your information helps us serve you</h2>
+      <h2 id="usage">How we support your project</h2>
       <p>A photo of your premises can help us assess an installation. Your
         measurements and artwork help us prepare a quotation that reflects
         your requirements. We use your contact details to clarify anything
@@ -189,7 +192,7 @@ export function GET() {
         the same details. Sharing artwork for a quotation does not give us
         permission to use it in our marketing.</p>
 
-      <h2 id="collection">Information we receive</h2>
+      <h2 id="collection">What you share with us and what we receive</h2>
       <p>WhatsApp provides your number, profile name and the messages you send,
         including quoted replies, captions, photographs and documents. We
         receive message identifiers, timestamps and delivery updates to help
@@ -201,7 +204,7 @@ export function GET() {
         budget or preferred completion date. Please leave out unrelated personal
         details and check that you have permission to share information about others.</p>
 
-      <h2 id="assistance">AI assistance and human review</h2>
+      <h2 id="assistance">How AI helps you and when our team steps in</h2>
       <p>Our AI assistant uses message text, captions and relevant chat history
         to answer initial questions and prepare a brief for our team.
         Our staff handle the review of artwork and photographs and confirm
@@ -209,23 +212,24 @@ export function GET() {
       <p>If the assistant misses a detail, you can correct it in the chat.
         You can also ask to speak with a member of our team at any time.</p>
 
-      <h2 id="sharing">Confidentiality and access</h2>
+      <h2 id="sharing">Who can see your information</h2>
       <p>We limit access to your information to authorised staff and service
         providers who need it to handle your request or support the systems
         we use. Staff sign in to our business inbox, and we store project
         attachments in private storage.</p>
-      <p>Meta delivers WhatsApp messages. OpenAI processes the text used by our
-        assistant. Our hosting, storage, customer management and technical
-        support providers help us keep your records available to the team
-        handling your enquiry. We may also disclose information if required by law.</p>
+      <p>Our messaging provider delivers your messages. Our AI provider
+        processes the text our assistant needs to respond to your enquiry
+        and prepare a brief. We also rely on providers of hosting, storage,
+        customer management and technical support to keep your project records
+        available to our team. We may disclose information when required by law.</p>
 
-      <h2 id="transfers">Overseas processing</h2>
+      <h2 id="transfers">International transfers</h2>
       <p>Some service providers may process your information outside Singapore.
         Singapore’s Personal Data Protection Act requires transferred personal
         data to receive protection comparable to that in Singapore, subject to
         applicable exceptions.</p>
 
-      <h2 id="retention">How long we keep your information</h2>
+      <h2 id="retention">How long we keep your data</h2>
       <p>We keep your information for as long as we need it to handle your
         enquiry, complete the work, provide follow-up support or meet related
         business and legal record-keeping obligations. Once those needs end,
@@ -233,7 +237,12 @@ export function GET() {
         the backups expire.</p>
 
       <section id="data-deletion" tabindex="-1">
-        <h2>Requesting deletion of your data</h2>
+        <h2>Your rights</h2>
+        <p>You can ask to see the personal information we hold about you,
+          correct a mistake or request deletion. You can also withdraw your
+          consent to our use of your information. If that affects our ability
+          to complete your project, we will explain how.</p>
+        <h3>How to request deletion of your data</h3>
         <ol>
           <li>Email <a href="mailto:${email}?subject=WhatsApp%20data%20deletion">${email}</a>
             with the subject <strong>WhatsApp data deletion</strong>.</li>
@@ -250,12 +259,18 @@ export function GET() {
           remain outside our control.</p>
       </section>
 
-      <h2 id="contact">Your choices and how to reach us</h2>
-      <p>To ask how we handle your information, request access or a correction,
-        withdraw consent or raise a concern, email our team at
-        <a href="mailto:${email}">${email}</a>. If withdrawing consent affects
-        our ability to complete your request, we will explain what that means
-        for your project.</p>
+      <h2 id="changes">Changes to this policy</h2>
+      <p>We may update this policy as our services or the way we handle your
+        information change. We will publish the latest version on this page
+        and update the date at the top. For significant changes to how we
+        use or share your information, we will include a summary of what
+        changed and how it affects you.</p>
+
+      <h2 id="contact">Contact us</h2>
+      <p>If you have a privacy question, want to exercise your rights or
+        would like to raise a concern, email our team at
+        <a href="mailto:${email}">${email}</a>. Please include only the
+        details we need to understand your request.</p>
     </article>
   </div>
 </main>
