@@ -68,15 +68,22 @@ export function GET() {
       src: url("/policy-type/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
     }
     * { box-sizing: border-box }
-    html { scroll-padding-top: 2rem }
+    html {
+      --accent: #2c479e;
+      --accent-hover: #1c3379;
+      --ink: #211f26;
+      --body-text: #65636d;
+      --rule: #dce1ed;
+      scroll-padding-top: 2rem;
+    }
     body {
-      margin: 0; color: #23201e; background: #fff7f4;
+      margin: 0; color: var(--ink); background: #f3f6fc;
       font: 400 1rem/1.65 Inter, "Segoe UI", system-ui, sans-serif;
       overflow-wrap: anywhere;
     }
-    a { color: #963420; text-underline-offset: .2em }
-    a:hover { color: #671d10 }
-    a:focus-visible, summary:focus-visible { outline: 2px solid #983925; outline-offset: 4px }
+    a { color: var(--accent); text-underline-offset: .2em }
+    a:hover { color: var(--accent-hover) }
+    a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px }
     .bar, footer {
       display: flex; align-items: center; justify-content: space-between;
       gap: 1.25rem; padding: 1.15rem 0; width: 89%; max-width: 84rem; margin: auto;
@@ -84,38 +91,38 @@ export function GET() {
     .brand, .banner, h1 { font-family: Notice, Inter, system-ui, sans-serif; text-wrap: balance }
     .brand { font-size: 1.45rem; line-height: 1.15; font-weight: 700; letter-spacing: -.04em }
     .contact {
-      background: linear-gradient(#c04730, #b83d27); color: white;
+      background: var(--accent); color: white;
       font-weight: 600; font-size: .92rem; white-space: nowrap;
       text-decoration: none; padding: .66rem 1.2rem; border-radius: .5rem;
     }
-    .contact:hover { background: #9e3321; color: white }
-    main { max-width: 94rem; margin: auto; background: #faf8f5 }
+    .contact:hover { background: var(--accent-hover); color: white }
+    main { max-width: 94rem; margin: auto; background: #fdfcfd }
     .banner, h1 { font-weight: 700; letter-spacing: -.035em; line-height: 1.2 }
-    .banner { background: #fcfbf8; font-size: clamp(2rem, 4vw, 3.125rem); padding: 2.6rem 5.5% }
+    .banner { background: #f8faff; font-size: clamp(2rem, 4vw, 3.125rem); padding: 2.6rem 5.5% }
     .layout {
       display: grid; grid-template-columns: minmax(13rem, 22%) minmax(0, 42.875rem);
       align-items: start; gap: 5%; padding: 3rem 5.5% 5rem;
     }
     aside { position: sticky; top: 2rem; font-size: .94rem; padding-left: .8rem }
     aside strong { display: block; margin: 1.1rem 0 .45rem }
-    .links { border-left: 1px solid #dfdcd7; font-size: .88rem }
+    .links { border-left: 1px solid var(--rule); font-size: .88rem }
     .links a {
-      display: block; color: #67615b; text-decoration: none;
+      display: block; color: var(--body-text); text-decoration: none;
       border-left: 2px solid transparent; margin-left: -1px; padding: .45rem .8rem;
     }
-    .links a:hover, .links a:focus-visible { color: #241f1b; border-color: #c94930 }
+    .links a:hover, .links a:focus-visible { color: var(--accent); border-color: currentColor }
     details { display: none }
-    aside span, footer { color: #6a635d }
-    article { color: #65636d; counter-reset: topic }
-    h1, h2, h3, strong { color: #211f26 }
+    aside span, footer, article { color: var(--body-text) }
+    article { counter-reset: topic }
+    h1, h2, h3, strong { color: var(--ink) }
     h1 { font-size: clamp(2rem, 3.4vw, 2.4rem); margin: 0 0 1rem }
     .intro { font-size: 1.25rem; line-height: 1.75 }
     small, h2::before {
       font: 400 .6875rem/1.5 "IBM Plex Mono", ui-monospace, monospace;
       letter-spacing: .14em; text-transform: uppercase; color: #686571;
     }
-    small { display: block; margin: 1.5rem 0; padding-bottom: 2rem; border-bottom: 1px solid #dfdce3 }
-    .scope { color: #211f26; line-height: 1.5 }
+    small { display: block; margin: 1.5rem 0; padding-bottom: 2rem; border-bottom: 1px solid var(--rule) }
+    .scope { color: var(--ink); line-height: 1.5 }
     h2 {
       display: flex; align-items: baseline; gap: .75rem; margin: 3rem 0 1.25rem;
       font-size: 2.125rem; line-height: 1.1; font-weight: 500;
@@ -123,7 +130,7 @@ export function GET() {
     }
     h2::before { content: counter(topic, decimal-leading-zero); flex: none; white-space: nowrap }
     h3 { font-size: 1.25rem; font-weight: 500; line-height: 1.4; letter-spacing: -.05em; margin: 1.5rem 0 .75rem }
-    h2:target, section:target h2 { color: #963420 }
+    h2:target::before, section:target h2::before { color: var(--accent) }
     p, ol { margin: 0 }
     p + p, ol + p { margin-top: 1rem }
     ol { padding-left: 1.4rem }
@@ -136,8 +143,8 @@ export function GET() {
       .banner { padding-block: 1.5rem }
       .layout { display: block; padding-block: 1.5rem 3rem }
       aside { display: none }
-      details { display: block; margin-bottom: 1.6rem; border-bottom: 1px solid #dfdcd7; padding-bottom: .85rem }
-      summary { cursor: pointer; font-weight: 600; font-size: .92rem }
+      details { display: block; margin-bottom: 1.6rem; border-bottom: 1px solid var(--rule); padding-bottom: .85rem }
+      summary { cursor: pointer; font-weight: 600; font-size: .92rem; color: var(--accent) }
       .links { margin-top: .5rem }
       .links a { padding-block: .65rem }
       .intro { font-size: 1rem }
