@@ -37,7 +37,9 @@ it('serves the policy, deletion target and email link in one public document', a
   expect(html).toContain('href="#data-deletion"');
   expect(html).toContain('id="data-deletion"');
   expect(html).toContain('href="mailto:privacy@example.com?subject=WhatsApp%20data%20deletion"');
-  expect(html).not.toContain('@font-face');
+  expect(html).not.toContain('/notice-fonts/');
+  expect(html).toContain('/policy-type/inter-latin-wght-normal.woff2');
+  expect(html).toContain('/policy-type/ibm-plex-mono-latin-400-normal.woff2');
 });
 
 it('uses only same-origin font paths in the public document', async () => {

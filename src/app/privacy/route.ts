@@ -42,13 +42,14 @@ export function GET() {
     }` : '';
   const contents = `<nav class="links" aria-label="Policy sections">
         <a href="#privacy-policy">Overview</a>
-        <a href="#collection">What we collect</a>
         <a href="#usage">How we use your information</a>
-        <a href="#sharing">Who receives your data</a>
-        <a href="#transfers">International transfers</a>
-        <a href="#retention">How long we keep records</a>
+        <a href="#collection">Information we receive</a>
+        <a href="#assistance">AI and human review</a>
+        <a href="#sharing">Confidentiality and access</a>
+        <a href="#transfers">Overseas processing</a>
+        <a href="#retention">Record retention</a>
         <a href="#data-deletion">Request data deletion</a>
-        <a href="#contact">Privacy questions</a>
+        <a href="#contact">Your choices and contact</a>
       </nav>`;
   const html = `<!doctype html>
 <html lang="en-SG">
@@ -57,11 +58,19 @@ export function GET() {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>WhatsApp privacy policy | ${company}</title>
   <style>${fonts}
+    @font-face {
+      font-family: Inter; font-weight: 100 900; font-display: swap;
+      src: url("/policy-type/inter-latin-wght-normal.woff2") format("woff2");
+    }
+    @font-face {
+      font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap;
+      src: url("/policy-type/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+    }
     * { box-sizing: border-box }
     html { scroll-padding-top: 2rem }
     body {
       margin: 0; color: #23201e; background: #fff7f4;
-      font: 400 1.25rem/1.5 Notice, "Segoe UI", system-ui, sans-serif;
+      font: 400 1rem/1.65 Inter, "Segoe UI", system-ui, sans-serif;
       overflow-wrap: anywhere;
     }
     a { color: #963420; text-underline-offset: .2em }
@@ -71,6 +80,7 @@ export function GET() {
       display: flex; align-items: center; justify-content: space-between;
       gap: 1.25rem; padding: 1.15rem 0; width: 89%; max-width: 84rem; margin: auto;
     }
+    .brand, .banner, h1 { font-family: Notice, Inter, system-ui, sans-serif; text-wrap: balance }
     .brand { font-size: 1.45rem; line-height: 1.15; font-weight: 700; letter-spacing: -.04em }
     .contact {
       background: linear-gradient(#c04730, #b83d27); color: white;
@@ -79,10 +89,10 @@ export function GET() {
     }
     .contact:hover { background: #9e3321; color: white }
     main { max-width: 94rem; margin: auto; background: #faf8f5 }
-    .banner, h1, h2 { font-weight: 700; letter-spacing: -.035em; line-height: 1.2 }
+    .banner, h1 { font-weight: 700; letter-spacing: -.035em; line-height: 1.2 }
     .banner { background: #fcfbf8; font-size: clamp(2rem, 4vw, 3.125rem); padding: 2.6rem 5.5% }
     .layout {
-      display: grid; grid-template-columns: minmax(13rem, 22%) minmax(0, 50rem);
+      display: grid; grid-template-columns: minmax(13rem, 22%) minmax(0, 42.875rem);
       align-items: start; gap: 5%; padding: 3rem 5.5% 5rem;
     }
     aside { position: sticky; top: 2rem; font-size: .94rem; padding-left: .8rem }
@@ -94,14 +104,29 @@ export function GET() {
     }
     .links a:hover, .links a:focus-visible { color: #241f1b; border-color: #c94930 }
     details { display: none }
-    small, aside span, footer { color: #6a635d }
-    h1 { font-size: clamp(2rem, 3.4vw, 2.4rem); margin: 0 0 .8rem }
-    small { display: block; font-size: .875rem; margin-bottom: 1.1rem }
-    h2 { font-size: 1.875rem; margin: 2.1rem 0 1rem; text-wrap: balance }
+    aside span, footer { color: #6a635d }
+    article { color: #65636d; counter-reset: topic }
+    h1, h2, strong { color: #211f26 }
+    h1 { font-size: clamp(2rem, 3.4vw, 2.4rem); margin: 0 0 1rem }
+    .intro { font-size: 1.25rem; line-height: 1.75 }
+    small, h2::before {
+      font: 400 .6875rem/1.5 "IBM Plex Mono", ui-monospace, monospace;
+      letter-spacing: .14em; text-transform: uppercase; color: #686571;
+    }
+    small { display: block; margin: 1.5rem 0; padding-bottom: 2rem; border-bottom: 1px solid #dfdce3 }
+    .scope { color: #211f26; line-height: 1.5 }
+    h2 {
+      display: flex; align-items: baseline; gap: .75rem; margin: 3rem 0 1.25rem;
+      font-size: 2.125rem; line-height: 1.1; font-weight: 500;
+      letter-spacing: -.05em; text-wrap: balance; counter-increment: topic;
+    }
+    h2::before { content: counter(topic, decimal-leading-zero); flex: none; white-space: nowrap }
     h2:target, section:target h2 { color: #963420 }
-    p, ol { margin: .75rem 0 }
+    p, ol { margin: 0 }
+    p + p, ol + p { margin-top: 1rem }
     ol { padding-left: 1.4rem }
-    li + li { margin-top: .55rem }
+    li + li { margin-top: .75rem }
+    strong { font-weight: 600 }
     footer { font-size: .875rem; flex-wrap: wrap; padding: 2rem 0 }
     @media (max-width: 48rem) {
       .brand { font-size: 1.17rem }
@@ -113,7 +138,8 @@ export function GET() {
       summary { cursor: pointer; font-weight: 600; font-size: .92rem }
       .links { margin-top: .5rem }
       .links a { padding-block: .65rem }
-      h2 { font-size: 1.6875rem }
+      .intro { font-size: 1rem }
+      h2 { font-size: 1.375rem }
     }
     @media print {
       body, main { font-size: 11pt; background: white }
@@ -144,69 +170,92 @@ export function GET() {
         ${contents}
       </details>
       <h1 id="privacy-policy">WhatsApp Privacy Policy</h1>
-      <small>Last updated ${updated}</small>
-      <p>This policy explains how ${company} handles your personal data when you
-        contact us on WhatsApp at <strong>${number}</strong>. We use the Meta app
-        <strong>${app}</strong> to manage enquiries through our business inbox.</p>
+      <p class="intro">When you share a project brief, a photograph or an early design
+        with ${company}, we treat it as confidential. We use your information only
+        to handle your enquiry, deliver and support the services you request,
+        and meet our legal obligations.</p>
+      <small>Last updated · ${updated}</small>
+      <p class="scope">This policy covers conversations with us on WhatsApp at
+        <strong>${number}</strong>. We manage these conversations through our
+        business inbox using the Meta app <strong>${app}</strong>.</p>
 
-      <h2 id="collection">1. What we collect</h2>
-      <p>We receive your WhatsApp number, profile name, messages, quoted replies,
-        captions and files you send, including photos, artwork and documents.
-        We also receive message identifiers, timestamps and delivery information.</p>
-      <p>We may record contact details, project locations, measurements, deadlines,
-        budgets and other information you share. Please send only what we need for
-        your enquiry and check that you can share any details about other people.</p>
+      <h2 id="usage">How your information helps us serve you</h2>
+      <p>A photo of your premises can help us assess an installation. Your
+        measurements and artwork help us prepare a quotation that reflects
+        your requirements. We use your contact details to clarify anything
+        that is missing and keep you informed as the work progresses.</p>
+      <p>We keep relevant files, notes and contact details together in your
+        project record so our team can follow up without asking you to repeat
+        the same details. Sharing artwork for a quotation does not give us
+        permission to use it in our marketing.</p>
 
-      <h2 id="usage">2. How we use your information</h2>
-      <p>We use this information to answer questions, prepare quotations, arrange
-        follow-up, manage projects and resolve service issues. We may save the
-        conversation summary, contact details and relevant files in our customer
-        records so our team can work on your request.</p>
-      <p>Our AI assistant may use message text, captions and conversation history to
-        ask questions, reply and summarise your requirements. Our team can review
-        your messages and attachments. If a summary is wrong or you would like a
-        person to help, tell us in the chat or email us.</p>
+      <h2 id="collection">Information we receive</h2>
+      <p>WhatsApp provides your number, profile name and the messages you send,
+        including quoted replies, captions, photographs and documents. We
+        receive message identifiers, timestamps and delivery updates to help
+        us follow the conversation and resolve delivery issues.</p>
+      <p>If you start a chat from an ad or post, WhatsApp may also tell us
+        which one brought you to us. We may keep that reference with your
+        enquiry to understand how you found our services.</p>
+      <p>You choose which project details to share, such as a site address,
+        budget or preferred completion date. Please leave out unrelated personal
+        details and check that you have permission to share information about others.</p>
 
-      <h2 id="sharing">3. Who may receive your data</h2>
-      <p>Our authorised staff and service providers may process data to handle your
-        enquiry and operate the service. These include Meta for WhatsApp messaging,
-        OpenAI for AI processing, and providers of hosting, storage, customer
-        management and technical support. We may also disclose information when
-        required by law.</p>
+      <h2 id="assistance">AI assistance and human review</h2>
+      <p>Our AI assistant uses message text, captions and relevant chat history
+        to answer initial questions and prepare a brief for our team.
+        Our staff handle the review of artwork and photographs and confirm
+        prices and project commitments.</p>
+      <p>If the assistant misses a detail, you can correct it in the chat.
+        You can also ask to speak with a member of our team at any time.</p>
 
-      <h2 id="transfers">4. International transfers</h2>
-      <p>Providers may process data outside Singapore. Singapore’s Personal Data
-        Protection Act requires comparable protection for personal data transferred
-        overseas, subject to applicable exceptions.</p>
+      <h2 id="sharing">Confidentiality and access</h2>
+      <p>We limit access to your information to authorised staff and service
+        providers who need it to handle your request or support the systems
+        we use. Staff sign in to our business inbox, and we store project
+        attachments in private storage.</p>
+      <p>Meta delivers WhatsApp messages. OpenAI processes the text used by our
+        assistant. Our hosting, storage, customer management and technical
+        support providers help us keep your records available to the team
+        handling your enquiry. We may also disclose information if required by law.</p>
 
-      <h2 id="retention">5. How long we keep records</h2>
-      <p>We keep personal data for as long as needed for your enquiry, project,
-        follow-up or legal and business record-keeping. When these purposes no
-        longer apply, we delete or anonymise the data. Copies in backups may
-        remain until those backups expire.</p>
+      <h2 id="transfers">Overseas processing</h2>
+      <p>Some service providers may process your information outside Singapore.
+        Singapore’s Personal Data Protection Act requires transferred personal
+        data to receive protection comparable to that in Singapore, subject to
+        applicable exceptions.</p>
+
+      <h2 id="retention">How long we keep your information</h2>
+      <p>We keep your information for as long as we need it to handle your
+        enquiry, complete the work, provide follow-up support or meet related
+        business and legal record-keeping obligations. Once those needs end,
+        we delete or anonymise the information. Backup copies may remain until
+        the backups expire.</p>
 
       <section id="data-deletion" tabindex="-1">
-        <h2>6. How to request data deletion</h2>
+        <h2>Requesting deletion of your data</h2>
         <ol>
           <li>Email <a href="mailto:${email}?subject=WhatsApp%20data%20deletion">${email}</a>
             with the subject <strong>WhatsApp data deletion</strong>.</li>
-          <li>Include the WhatsApp number you used, with country code, and describe
-            what you want deleted. An approximate enquiry date helps us locate it.
-            Please leave out passwords, verification codes and identity documents.</li>
-          <li>We may ask you to verify that you control the number. We will review
-            the request, tell you what we deleted and explain any records we need
-            to keep and why.</li>
+          <li>Tell us which WhatsApp number you used, including the country code,
+            and which messages, files or records you would like us to delete.
+            An approximate date helps us find the right conversation.</li>
+          <li>To protect your privacy, we may ask you to confirm that the number
+            belongs to you. Please keep passwords, verification codes and
+            identity documents out of your email.</li>
         </ol>
-        <p>This covers our inbox and related customer records. It does not remove
-          messages from your device or data held independently by WhatsApp.</p>
+        <p>We will review your request and explain what we have deleted, what
+          we need to keep and why. This covers our inbox and related customer
+          records. Messages on your device and records WhatsApp holds independently
+          remain outside our control.</p>
       </section>
 
-      <h2 id="contact">7. Access, corrections and privacy questions</h2>
-      <p>Email <a href="mailto:${email}">${email}</a> for our data protection
-        contact, to ask about our use of your information, request access or a
-        correction, withdraw consent or raise a concern. Withdrawing consent may
-        limit our ability to complete your enquiry. We will explain how it affects
-        your request.</p>
+      <h2 id="contact">Your choices and how to reach us</h2>
+      <p>To ask how we handle your information, request access or a correction,
+        withdraw consent or raise a concern, email our team at
+        <a href="mailto:${email}">${email}</a>. If withdrawing consent affects
+        our ability to complete your request, we will explain what that means
+        for your project.</p>
     </article>
   </div>
 </main>
