@@ -24,3 +24,13 @@ monitored privacy email and notice revision date. Redeploy or restart with
 the new setting. Check both URLs in a signed-out window and verify the email
 link before submitting them in Meta. Removing the variable disables the page
 after restart. Keep the policy publicly available while the app uses it.
+
+### Optional typography
+
+To use your own web fonts, add a `fonts` property to the same JSON object,
+for example `"fonts":{"regular":"https://assets.example.com/book.woff","bold":"https://assets.example.com/bold.woff"}`.
+Only use public HTTPS WOFF files you are licensed to serve on this domain.
+Supply the setting at build time and runtime. The `npm run build` prebuild
+step copies both files into the ignored `public/notice-fonts/` directory.
+With no fonts configured the page uses system fonts. Use a clean build when
+changing or removing the fonts so previous files are no longer served.

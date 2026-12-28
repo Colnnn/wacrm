@@ -30,6 +30,7 @@
   "packageManager": "npm@10.9.9",
   "scripts": {
     "dev": "next dev",
+    "prebuild": "node scripts/notice-fonts.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

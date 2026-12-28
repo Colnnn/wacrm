@@ -37,4 +37,32 @@ it('serves the policy, deletion target and email link in one public document', a
   expect(html).toContain('href="#data-deletion"');
   expect(html).toContain('id="data-deletion"');
   expect(html).toContain('href="mailto:privacy@example.com?subject=WhatsApp%20data%20deletion"');
+  expect(html).not.toContain('@font-face');
+});
+
+it('uses only same-origin font paths in the public document', async () => {
+  const fonts = {
+    regular: 'https://assets.example.com/book.woff',
+    bold: 'https://assets.example.com/bold.woff',
+  };
+  vi.stubEnv('INBOX_PRIVACY_NOTICE', JSON.stringify({ ...notice, fonts }));
+  const response = GET();
+  const html = await response.text();
+  expect(response.headers.get('content-security-policy')).toContain("font-src 'self'");
+  expect(html).toContain('/notice-fonts/regular.woff');
+  expect(html).toContain('/notice-fonts/bold.woff');
+  expect(html).not.toContain('assets.example.com');
+});
+
+it('links each desktop and mobile contents entry to a unique section', async () => {
+  vi.stubEnv('INBOX_PRIVACY_NOTICE', JSON.stringify(notice));
+  const html = await GET().text();
+  const menus = [...html.matchAll(/<nav\b[^>]*>([\s\S]*?)<\/nav>/g)];
+  expect(menus).toHaveLength(2);
+  expect(menus[0][1]).toEqual(menus[1][1]);
+  const targets = [...menus[0][1].matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+  expect(targets).toContain('data-deletion');
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(targets).toEqual(ids.filter((id) => id !== 'top'));
 });
