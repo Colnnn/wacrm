@@ -55,6 +55,12 @@ const ROTATED = {
   options: { path: "/", httpOnly: true },
 };
 
+it("leaves the public privacy notice accessible while signed out", async () => {
+  const res = await middleware(new NextRequest("https://example.com/privacy"));
+  expect(res.status).toBe(200);
+  expect(res.headers.get("location")).toBeNull();
+});
+
 describe("middleware — refreshed auth cookies survive redirects", () => {
   it("carries the rotated token when redirecting a signed-in user off /login", async () => {
     mockUser = { id: "user-1" };
