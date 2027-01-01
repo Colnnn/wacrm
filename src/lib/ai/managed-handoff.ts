@@ -30,7 +30,7 @@ export async function routeManagedHandoff(
   replyCount: number,
   messages: ChatMessage[],
   claim?: SalesClaim,
-): Promise<void> {
+): Promise<'stale' | void> {
   if (!args.inboundMessageId) {
     console.error('[ai handoff] missing inbound reference')
     return
@@ -48,7 +48,7 @@ export async function routeManagedHandoff(
     console.error('[ai handoff] route failed, check manager queue')
     return
   }
-  if (!data) return // stale, already answered, paused or assigned
+  if (!data) return 'stale' // no handoff committed
   if (!data.assigned || !data.source_id) {
     console.error('[ai handoff] paused without an available duty manager')
     return

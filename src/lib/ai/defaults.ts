@@ -23,6 +23,10 @@ export const AI_PROVIDER_DEFAULT_MODEL: Record<AiProvider, string> = {
  */
 export const HANDOFF_SENTINEL = '[[HANDOFF]]'
 
+/** Managed intake only. Keep in sync with the database window in 082. */
+export const DEFAULT_REPLY_WAIT_SECONDS = 5
+export const MAX_REPLY_WAIT_SECONDS = 10
+
 /** Cap on generated reply length — keeps WhatsApp replies short and
  *  bounds token spend on the caller's own key. */
 export const MAX_OUTPUT_TOKENS = 1024

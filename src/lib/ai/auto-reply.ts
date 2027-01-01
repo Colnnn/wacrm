@@ -6,7 +6,7 @@ import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { salesInstructions } from './sales-projects'
-import { salesContext, claimSalesReply, recordSalesReply, type SalesClaim } from './sales-context'
+import { salesContext, claimSalesReply, recordSalesOverlap, recordSalesReply, type SalesClaim } from './sales-context'
 import { managedIntake, needsPriceReview } from './intake-policy'
 import { routeManagedHandoff, type HandoffReason } from './managed-handoff'
 import {
@@ -61,6 +61,13 @@ interface DispatchArgs {
 export async function dispatchInboundToAiReply(
   args: DispatchArgs,
 ): Promise<void> {
+  return attemptReply(args)
+}
+
+async function attemptReply(
+  args: DispatchArgs,
+  refreshed?: NonNullable<Awaited<ReturnType<typeof salesContext>>>,
+): Promise<void> {
   const {
     accountId,
     conversationId,
@@ -105,16 +112,17 @@ export async function dispatchInboundToAiReply(
     const managed = managedIntake(accountId)
     const references = referenceIntake(accountId)
     const useProjects = references && config.provider === 'openai'
+    if (refreshed && !useProjects) return
     const escalate = (reason: HandoffReason, messages: ChatMessage[] = [], claim?: SalesClaim) =>
       routeManagedHandoff(db, args, reason, conv.ai_reply_count ?? 0, messages, claim)
-    const sales = useProjects ? await salesContext(db, args).catch(async () => {
+    const sales = refreshed ?? (useProjects ? await salesContext(db, args).catch(async () => {
       await escalate('provider_error')
       return null
-    }) : null
+    }) : null)
     if (useProjects && !sales) return
     const context = sales?.messages ?? (references ? await referenceContext(db, args) : null)
     if (context && !context.length) return
-    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) {
+    if (!sales?.captureOnly && conv.ai_reply_count >= config.autoReplyMaxPerConversation) {
       if (managed) await escalate('reply_limit', context ?? [])
       return
     }
@@ -132,6 +140,7 @@ export async function dispatchInboundToAiReply(
       RATE_LIMITS.aiAutoReplyAccount,
     )
     if (!acctLimit.success) {
+      if (sales?.captureOnly) return
       if (managed) {
         await escalate('rate_limit', messages)
         return
@@ -148,12 +157,12 @@ export async function dispatchInboundToAiReply(
     // 25 s or when our reply lands, whichever is first, so there's
     // nothing to undo on the handoff / no-text path. Strictly
     // best-effort: a failed indicator must never cost us the reply.
-    if (inboundMessageId) {
+    if (inboundMessageId && !sales?.captureOnly) {
       await showTypingIndicator(db, accountId, inboundMessageId)
     }
 
     // Ground the reply in the account's knowledge base (best-effort).
-    const knowledge = await retrieveKnowledge(
+    const knowledge = sales?.captureOnly ? [] : await retrieveKnowledge(
       db,
       accountId,
       config,
@@ -174,6 +183,7 @@ export async function dispatchInboundToAiReply(
       ...(sales && { salesTurn: sales.turn }),
       messages,
     }).catch(async (error) => {
+      if (sales?.captureOnly) return null
       if (!managed) throw error
       await escalate('provider_error', messages)
       return null
@@ -198,12 +208,37 @@ export async function dispatchInboundToAiReply(
     const claim = sales && generated.decisions ? {
       p_limit: sales.p_limit, p_revision: sales.p_revision, p_decisions: generated.decisions,
     } : undefined
+    if (sales?.captureOnly) {
+      // A verified earlier reply crossed this inbound. Only persist the
+      // model's project decisions. Never type, send or hand over a second time.
+      if (claim) await recordSalesOverlap(db, args, claim)
+      return
+    }
     if (sales && !claim) {
       await escalate('provider_error', messages)
       return
     }
+    // An older message saved mid-draft invalidates the claim but cannot
+    // own the next reply. Only recover a larger, still-unanswered turn
+    // ending at this same inbound. Never replay an attempted network send.
+    const recover = async (stale: SalesClaim) => {
+      const current = await salesContext(db, args, 'refresh')
+      if (!current || current.captureOnly) return
+      if (current.p_revision === stale.p_revision || current.turn.quotes.length <= stale.p_decisions.length) {
+        // The database accepts this handoff only if the cap was actually hit.
+        await escalate('reply_limit', current.messages)
+        return
+      }
+      if (refreshed) {
+        // A second invalidation must not start an unbounded paid loop.
+        await escalate('assistant', current.messages)
+      } else {
+        await attemptReply(args, current)
+      }
+    }
     if (managed && (handoff || !text || needsPriceReview(text, messages))) {
-      await escalate(handoff ? 'assistant' : !text ? 'no_output' : 'quote_guard', messages, claim)
+      const result = await escalate(handoff ? 'assistant' : !text ? 'no_output' : 'quote_guard', messages, claim)
+      if (claim && result === 'stale') await recover(claim)
       return
     }
     if (handoff || !text) {
@@ -248,7 +283,11 @@ export async function dispatchInboundToAiReply(
         if (claim) await recordSalesReply(db, args, sent.whatsapp_message_id)
       } catch (error) {
         if (!superseded) throw error
-        await escalate('reply_limit', messages)
+        if (claim) {
+          if (!await recordSalesOverlap(db, args, claim)) await recover(claim)
+        } else {
+          await escalate('reply_limit', messages)
+        }
       }
       return
     }

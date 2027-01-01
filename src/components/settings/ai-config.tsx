@@ -26,7 +26,7 @@ import {
 } from '@/components/ui/select';
 import { SettingsPanelHead } from './settings-panel-head';
 import { AiKnowledgeCard } from './ai-knowledge';
-import { AI_PROVIDER_DEFAULT_MODEL } from '@/lib/ai/defaults';
+import { AI_PROVIDER_DEFAULT_MODEL, DEFAULT_REPLY_WAIT_SECONDS, MAX_REPLY_WAIT_SECONDS } from '@/lib/ai/defaults';
 import type { AiProvider } from '@/lib/ai/types';
 import type { AccountMember } from '@/types';
 import { fetchAccountMembers, memberLabel } from '@/lib/account/members';
@@ -74,6 +74,7 @@ export function AiConfig() {
   const [systemPrompt, setSystemPrompt] = useState('');
   const [isActive, setIsActive] = useState(false);
   const [autoReplyEnabled, setAutoReplyEnabled] = useState(false);
+  const [replyWait, setReplyWait] = useState<number | null>(null);
   const [maxPerConversation, setMaxPerConversation] = useState(3);
   // Empty string = leave unassigned (shared queue).
   const [handoffAgentId, setHandoffAgentId] = useState('');
@@ -87,6 +88,7 @@ export function AiConfig() {
 
   const fetchConfig = useCallback(async () => {
     setLoading(true);
+    setReplyWait(null);
     try {
       const res = await fetch('/api/ai/config');
       const data = await res.json();
@@ -94,6 +96,7 @@ export function AiConfig() {
         toast.error(data.error ?? t('loadFailed'));
         return;
       }
+      setReplyWait(data.auto_reply_wait_seconds ?? null);
       if (data.configured) {
         setConfigured(true);
         setProvider(data.provider);
@@ -116,7 +119,7 @@ export function AiConfig() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (!accountId || loadedAccountIdRef.current === accountId) return;
@@ -155,6 +158,7 @@ export function AiConfig() {
     system_prompt: systemPrompt.trim() || null,
     is_active: isActive,
     auto_reply_enabled: autoReplyEnabled,
+    ...(replyWait !== null && provider === 'openai' && { auto_reply_wait_seconds: replyWait }),
     auto_reply_max_per_conversation: maxPerConversation,
     handoff_agent_id: handoffAgentId || null,
   });
@@ -234,6 +238,7 @@ export function AiConfig() {
         setEmbeddingsKeyEdited(false);
         setIsActive(false);
         setAutoReplyEnabled(false);
+        setReplyWait((current) => current === null ? null : DEFAULT_REPLY_WAIT_SECONDS);
         setSystemPrompt('');
         setHandoffAgentId('');
       } else {
@@ -467,6 +472,33 @@ export function AiConfig() {
                 disabled={disabled || !isActive}
               />
             </div>
+
+            {replyWait !== null && provider === 'openai' && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-48 flex-1">
+                  <Label htmlFor="ai-reply-wait">{t('replyWait')}</Label>
+                  <p id="ai-reply-wait-help" className="mt-1 text-xs text-muted-foreground">
+                    {t('replyWaitDesc', { max: MAX_REPLY_WAIT_SECONDS })}
+                  </p>
+                </div>
+                <Select
+                  value={String(replyWait)}
+                  onValueChange={(value) => { if (value !== null) setReplyWait(Number(value)); }}
+                  disabled={disabled || !isActive || !autoReplyEnabled}
+                >
+                  <SelectTrigger id="ai-reply-wait" aria-describedby="ai-reply-wait-help" className="w-32">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Array.from({ length: MAX_REPLY_WAIT_SECONDS }, (_, index) => (
+                      <SelectItem key={index} value={String(index + 1)}>
+                        {t('replyWaitDuration', { count: index + 1 })}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-4">
               <div>
