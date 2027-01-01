@@ -468,6 +468,60 @@ describe('inbound webhook: idempotent insert (#367)', () => {
   })
 })
 
+describe('inbound webhook: consecutive customer messages', () => {
+  const batch = async () => {
+    const changes = [['3', '1'], ['2']].map(indices => ({
+      field: 'messages',
+      value: {
+        metadata: { phone_number_id: 'pn-1' },
+        contacts: LEGACY_CONTACTS,
+        messages: indices.map(i => ({ ...TEXT_MESSAGE, id: 'm' + i, timestamp: '170000000' + i })),
+      },
+    }))
+    await POST(signedPost(JSON.stringify({ entry: [{ changes }] })))
+    for (const cb of h.state.afterCallbacks) await cb()
+  }
+
+  it('persists the whole managed batch before one dispatch on the newest eligible message', async () => {
+    vi.stubEnv('AI_MANAGED_INTAKE_ACCOUNT_ID', 'acc-1')
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', 'acc-1')
+    try {
+      await batch()
+      expect(h.state.upsertCalls).toHaveLength(3)
+      expect(h.dispatchWebhookEvent).toHaveBeenCalledTimes(3)
+      expect(h.dispatchInboundToFlows).toHaveBeenCalledTimes(3)
+      expect(h.dispatchInboundToAiReply).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ inboundMessageId: 'm3' }),
+      )
+      expect(h.dispatchInboundToAiReply.mock.invocationCallOrder[0])
+        .toBeGreaterThan(h.dispatchInboundToFlows.mock.invocationCallOrder[2])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('preserves per-message dispatch outside managed intake', async () => {
+    await batch()
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps separate conversations in one delivery independent', async () => {
+    vi.stubEnv('AI_MANAGED_INTAKE_ACCOUNT_ID', 'acc-1')
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', 'acc-1')
+    try {
+      h.dispatchInboundToFlows.mockImplementationOnce(async () => {
+        h.state.conversation = { ...h.state.conversation, id: 'conv-2' }
+        return { consumed: false }
+      })
+      await batch()
+      expect(h.dispatchInboundToAiReply.mock.calls.map(([input]) =>
+        [input.conversationId, input.inboundMessageId])).toEqual([['conv-1', 'm3'], ['conv-2', 'm2']])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})
+
 describe('inbound webhook: registration inferred from delivery (#775)', () => {
   it('marks a number registered when Meta delivers its first message and wacrm never registered it', async () => {
     h.state.configRegisteredAt = null

@@ -11,6 +11,8 @@ import { embedTexts } from '@/lib/ai/embeddings'
 import { AiError, type AiProvider } from '@/lib/ai/types'
 import { normalizeOpenAiCompatibleBaseUrl } from '@/lib/ai/providers/openai-compatible'
 import { canReuseStoredAiKey } from '@/lib/ai/stored-key'
+import { referenceIntake } from '@/lib/ai/inbound-reference'
+import { DEFAULT_REPLY_WAIT_SECONDS, MAX_REPLY_WAIT_SECONDS } from '@/lib/ai/defaults'
 import { getT } from '@/lib/i18n/translate'
 
 const t = getT('Api')
@@ -29,13 +31,14 @@ function bad(message: string) {
 export async function GET() {
   try {
     const { supabase, accountId } = await getCurrentAccount()
+    const timedReplies = referenceIntake(accountId)
 
     const { data, error } = await supabase
       .from('ai_configs')
       // `api_key` is selected only to derive `has_key` — it is stripped
       // out below and never returned to the client.
       .select(
-        'provider, model, base_url, system_prompt, is_active, auto_reply_enabled, auto_reply_max_per_conversation, handoff_agent_id, api_key, embeddings_api_key',
+        'provider, model, base_url, system_prompt, is_active, auto_reply_enabled, auto_reply_max_per_conversation, auto_reply_wait_seconds, handoff_agent_id, api_key, embeddings_api_key',
       )
       .eq('account_id', accountId)
       .maybeSingle()
@@ -48,7 +51,9 @@ export async function GET() {
       )
     }
 
-    if (!data) return NextResponse.json({ configured: false })
+    if (!data) return NextResponse.json({
+      configured: false, auto_reply_wait_seconds: timedReplies ? DEFAULT_REPLY_WAIT_SECONDS : null,
+    })
     // The keys are selected only to derive the has_* flags; neither is
     // returned to the client.
     const { api_key, embeddings_api_key, ...safe } = data
@@ -57,6 +62,7 @@ export async function GET() {
       has_key: !!api_key,
       has_embeddings_key: !!embeddings_api_key,
       ...safe,
+      auto_reply_wait_seconds: timedReplies ? data.auto_reply_wait_seconds : null,
     })
   } catch (err) {
     return toErrorResponse(err)
@@ -98,6 +104,11 @@ export async function POST(request: Request) {
         : null
     const isActive = body.is_active === true
     const autoReplyEnabled = body.auto_reply_enabled === true
+    const wait = body.auto_reply_wait_seconds
+    if (wait !== undefined && (
+      !referenceIntake(accountId) || provider !== 'openai' ||
+      !Number.isInteger(wait) || wait < 1 || wait > MAX_REPLY_WAIT_SECONDS
+    )) return bad(t('ai.invalidReplyWait', { max: MAX_REPLY_WAIT_SECONDS }))
 
     let maxPer = Number(body.auto_reply_max_per_conversation)
     if (!Number.isFinite(maxPer)) maxPer = 3
@@ -235,6 +246,7 @@ export async function POST(request: Request) {
     // Only touch the handoff target when the form actually sent the field,
     // so a partial save (e.g. flipping a toggle) doesn't wipe it.
     if (handoffProvided) shared.handoff_agent_id = handoffAgentId
+    if (wait !== undefined) shared.auto_reply_wait_seconds = wait
     if (rawEmbeddingsKey) {
       shared.embeddings_api_key = encrypt(rawEmbeddingsKey)
     } else if (clearEmbeddingsKey) {

@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
+  admin: true,
   stored: null as Record<string, unknown> | null,
   validateCalls: [] as { provider: string; apiKey: string; baseUrl: string | null }[],
   updates: [] as Record<string, unknown>[],
@@ -16,29 +17,37 @@ vi.mock('next/server', () => ({
 }))
 
 vi.mock('@/lib/auth/account', () => ({
-  getCurrentAccount: async () => {
-    throw new Error('not used')
-  },
-  requireRole: async () => ({
+  getCurrentAccount: async () => ({
     accountId: 'acc-1',
-    userId: 'user-1',
-    role: 'admin',
     supabase: {
       from: () => ({
-        select: () => ({
-          eq: () => ({
-            maybeSingle: async () => ({ data: h.stored, error: null }),
-          }),
-        }),
-        update: (patch: Record<string, unknown>) => ({
-          eq: async () => {
-            h.updates.push(patch)
-            return { error: null }
-          },
-        }),
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: h.stored, error: null }) }) }),
       }),
     },
   }),
+  requireRole: async (role: string) => {
+    if (role !== 'admin' || !h.admin) throw new Error('forbidden')
+    return {
+      accountId: 'acc-1',
+      userId: 'user-1',
+      role: 'admin',
+      supabase: {
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: h.stored, error: null }),
+            }),
+          }),
+          update: (patch: Record<string, unknown>) => ({
+            eq: async () => {
+              h.updates.push(patch)
+              return { error: null }
+            },
+          }),
+        }),
+      },
+    }
+  },
   toErrorResponse: (err: unknown) => ({
     body: { error: err instanceof Error ? err.message : 'error' },
     status: 403,
@@ -60,7 +69,7 @@ vi.mock('@/lib/ai/embeddings', () => ({
   embedTexts: async () => [],
 }))
 
-import { POST } from './route'
+import { GET, POST } from './route'
 import { __resetRateLimitForTests } from '@/lib/rate-limit'
 
 function post(body: Record<string, unknown>) {
@@ -133,5 +142,48 @@ describe('POST /api/ai/config stored key reuse', () => {
       { provider: 'openai_compatible', apiKey: 'new-key', baseUrl: 'https://1.1.1.1/v1' },
     ])
     expect(h.updates[0]).toMatchObject({ base_url: 'https://1.1.1.1/v1', api_key: 'enc:new-key' })
+  })
+})
+
+describe('managed reply wait', () => {
+  const config = { provider: 'openai', model: 'm', is_active: true, auto_reply_enabled: true }
+  const get = () => GET() as unknown as Promise<{ body: Record<string, unknown> }>
+  beforeEach(() => {
+    vi.stubEnv('AI_MANAGED_INTAKE_ACCOUNT_ID', 'acc-1')
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', 'acc-1')
+    h.stored = { ...config, id: 'cfg-1', api_key: 'secret', base_url: null, auto_reply_wait_seconds: 7 }
+  })
+  afterEach(() => {
+    h.admin = true
+    vi.unstubAllEnvs()
+  })
+
+  it('reads a saved value without keys and defaults new accounts to five seconds', async () => {
+    const { body } = await get()
+    expect(body.auto_reply_wait_seconds).toBe(7)
+    expect(body).not.toHaveProperty('api_key')
+    h.stored = null
+    expect((await get()).body.auto_reply_wait_seconds).toBe(5)
+  })
+  it.each([1, 5, 10])('saves %s seconds without rotating credentials', async seconds => {
+    expect((await post({ ...config, auto_reply_wait_seconds: seconds })).status).toBe(200)
+    expect(h.updates[0]).toMatchObject({ auto_reply_wait_seconds: seconds })
+    expect(h.validateCalls).toHaveLength(0)
+  })
+  it.each([0, 11, 15, 1.5, '5', null])('rejects invalid wait %j', async seconds => {
+    expect((await post({ ...config, auto_reply_wait_seconds: seconds })).status).toBe(400)
+    expect(h.updates).toHaveLength(0)
+  })
+  it('leaves the setting alone for older clients and restricts it to the managed account', async () => {
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', 'other')
+    expect((await get()).body.auto_reply_wait_seconds).toBeNull()
+    expect((await post({ ...config, auto_reply_wait_seconds: 3 })).status).toBe(400)
+    expect((await post(config)).status).toBe(200)
+    expect(h.updates[0]).not.toHaveProperty('auto_reply_wait_seconds')
+  })
+  it('requires admin access to edit the wait', async () => {
+    h.admin = false
+    expect((await post({ ...config, auto_reply_wait_seconds: 1 })).status).toBe(403)
+    expect(h.updates).toHaveLength(0)
   })
 })

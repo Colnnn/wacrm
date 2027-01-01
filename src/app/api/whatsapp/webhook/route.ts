@@ -329,9 +329,31 @@ function metaTimestampToIso(timestamp: string): string | null {
   return Number.isFinite(seconds) ? new Date(seconds * 1000).toISOString() : null
 }
 
+type PendingReplies = Map<string, {
+  order: string
+  input: Parameters<typeof dispatchInboundToAiReply>[0]
+}>
+
 async function processWebhook(
   body: { entry?: WhatsAppWebhookEntry[] },
   signer: WebhookSigner
+) {
+  // Let the whole payload reach the inbox before generating a managed reply.
+  // Keep this request-local. Separate deliveries are reconciled by the DB.
+  const pending: PendingReplies = new Map()
+  try {
+    await ingestWebhook(body, signer, pending)
+  } finally {
+    // Different conversations share the route's time budget. A slow model
+    // request for one contact must not stall the others.
+    await Promise.all(Array.from(pending.values(), ({ input }) => dispatchInboundToAiReply(input)))
+  }
+}
+
+async function ingestWebhook(
+  body: { entry?: WhatsAppWebhookEntry[] },
+  signer: WebhookSigner,
+  pending: PendingReplies
 ) {
   if (!body.entry) return
 
@@ -435,7 +457,8 @@ async function processWebhook(
           // Default ON: the column is NOT NULL DEFAULT TRUE, but a row
           // read before migration 039 lands would have it undefined,
           // and losing attachments is the failure mode worth avoiding.
-          config.mirror_inbound_media !== false
+          config.mirror_inbound_media !== false,
+          pending
         )
       }
     }
@@ -621,7 +644,8 @@ async function processMessage(
   accessToken: string,
   // Per-account opt-out for the inbound-media mirror (migration 039).
   // See parseMessageContent for what it turns off.
-  mirrorMedia: boolean
+  mirrorMedia: boolean,
+  pending: PendingReplies
 ) {
   // Phone number OR business-scoped user ID — Meta sends only the
   // latter for a sender who has adopted a WhatsApp username (#519).
@@ -978,7 +1002,7 @@ async function processMessage(
   // the webhook dispatch below); `dispatchInboundToAiReply` owns its
   // eligibility gates + try/catch and never throws.
   if (!contentConsumed && !interactiveReplyId && canAnswer) {
-    await dispatchInboundToAiReply({
+    const input = {
       accountId,
       conversationId: conversation.id,
       contactId: contactRecord.id,
@@ -986,7 +1010,15 @@ async function processMessage(
       // Lets the bot show "typing…" (and mark the message read) while
       // the reply is generated.
       inboundMessageId: message.id,
-    })
+    }
+    if (source) {
+      // Match inbound_turn_context's (created_at, id) order, including ties.
+      const order = receivedAt + insertedRows[0].id
+      const previous = pending.get(conversation.id)
+      if (!previous || order > previous.order) pending.set(conversation.id, { order, input })
+    } else {
+      await dispatchInboundToAiReply(input)
+    }
   }
 
   // message.received webhook (public API). Awaited — not fire-and-forget

@@ -4,6 +4,7 @@ import * as limits from '@/lib/rate-limit'
 
 // Shared, hoisted mock state so the module mocks can close over it.
 const h = vi.hoisted(() => ({
+  delay: vi.fn().mockResolvedValue(undefined),
   loadAiConfig: vi.fn(),
   buildConversationContext: vi.fn(),
   retrieveKnowledge: vi.fn(),
@@ -19,10 +20,14 @@ const h = vi.hoisted(() => ({
     updates: [] as { payload: Record<string, unknown>; isNull: string[] }[],
     rpcCalls: [] as { name: string; args: unknown }[],
     contextRows: [] as { message_id: string; sender_type: string; content: string }[],
+    waits: [] as (number | null)[],
+    projectStates: [] as Record<string, unknown>[],
+    staleHandoff: false,
     latestInbound: [] as { message_id: string }[],
   },
 }))
 
+vi.mock('node:timers/promises', () => ({ setTimeout: h.delay }))
 vi.mock('./config', () => ({ loadAiConfig: h.loadAiConfig }))
 vi.mock('./context', () => ({ buildConversationContext: h.buildConversationContext }))
 vi.mock('./knowledge', () => ({ retrieveKnowledge: h.retrieveKnowledge }))
@@ -83,12 +88,19 @@ vi.mock('./admin-client', () => ({
     },
     rpc: (name: string, args: unknown) => {
       h.state.rpcCalls.push({ name, args })
-      if (name === 'inbound_project_context') return Promise.resolve({ data: {
+      if (name === 'project_reply_window' && h.state.waits.length) {
+        const ms = h.state.waits.shift()
+        return Promise.resolve({ data: ms === null ? null : { wait_ms: ms }, error: null })
+      }
+      if (name === 'project_reply_window' || name === 'inbound_project_context') return Promise.resolve({ data: {
         history: h.state.contextRows, revision: 'b'.repeat(64), active: true, clarifying: false,
         quotes: h.state.contextRows.map(() => 'none'),
+        ...h.state.projectStates.shift(),
       }, error: null })
       if (name === 'inbound_turn_context')
         return Promise.resolve({ data: h.state.contextRows, error: null })
+      if (name === 'route_project_handoff' && h.state.staleHandoff)
+        return Promise.resolve({ data: null, error: null })
       if (name === 'route_ai_handoff' || name === 'route_project_handoff')
         return Promise.resolve({ data: { assigned: true, source_id: 'src-1' }, error: null })
       return Promise.resolve({ data: h.state.claim, error: null })
@@ -133,6 +145,9 @@ beforeEach(() => {
   h.state.updatePayload = null
   h.state.updates = []
   h.state.rpcCalls = []
+  h.state.waits = [5000]
+  h.state.projectStates = []
+  h.state.staleHandoff = false
   h.state.latestInbound = [{ message_id: 'wamid.inbound-1' }]
   h.loadAiConfig.mockResolvedValue(aiConfig())
   h.buildConversationContext.mockResolvedValue([{ role: 'user', content: 'hi' }])
@@ -259,6 +274,68 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
 })
 
 describe('managed enquiry handoff', () => {
+  it('leaves an extended batch to its newest owner without calling AI or sending', async () => {
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
+    h.state.waits = [5000, 1300, null]
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.delay.mock.calls).toEqual([[5000], [1300]])
+    expect(h.state.rpcCalls.map(r => (r.args as { p_wake: boolean }).p_wake)).toEqual([false, true, true])
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('uses the shared deadline, then prepares one reply with both messages', async () => {
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
+    h.state.waits = [1000]
+    h.state.contextRows = [
+      { message_id: 'first', sender_type: 'customer', content: 'A sign' },
+      { message_id: ARGS.inboundMessageId, sender_type: 'customer', content: 'At the entrance' },
+    ]
+    h.generateReply.mockResolvedValueOnce({ text: 'Thanks', handoff: false,
+      decisions: [{ action: 'new_project' }, { action: 'continue_project' }] })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.delay.mock.calls).toEqual([[1000]])
+    expect(h.generateReply).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(h.generateReply.mock.calls)).toContain('A sign')
+    expect(JSON.stringify(h.generateReply.mock.calls)).toContain('At the entrance')
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+  })
+
+  it('rechecks an in-flight send and only records decisions when it crossed the inbound', async () => {
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
+    h.state.contextRows = [{ message_id: ARGS.inboundMessageId, sender_type: 'customer', content: 'One more detail' }]
+    h.state.projectStates = [{ sending: true }, { capture_only: true }]
+    h.state.conv!.ai_reply_count = 3
+    h.generateReply.mockResolvedValueOnce({ text: 'Ignore', handoff: false, decisions: [{ action: 'continue_project' }] })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.rpcCalls.map(r => r.name)).toEqual([
+      'project_reply_window', 'project_reply_window', 'inbound_project_context', 'record_project_overlap',
+    ])
+    expect(h.generateReply).toHaveBeenCalledTimes(1)
+    expect(h.sendTypingIndicator).not.toHaveBeenCalled()
+    expect(h.retrieveKnowledge).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('can save the same decisions if the verified reply crossed during generation', async () => {
+    vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
+    h.state.contextRows = [{ message_id: ARGS.inboundMessageId, sender_type: 'customer', content: 'Additional detail' }]
+    h.generateReply.mockResolvedValueOnce({ text: 'Thanks', handoff: false, decisions: [{ action: 'continue_project' }] })
+    h.engineSendText.mockImplementationOnce(async args => {
+      h.state.claim = false
+      const allowed = await args.beforeSend()
+      h.state.claim = true
+      if (!allowed) throw new Error('Superseded')
+      return { whatsapp_message_id: 'should-not-send' }
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.rpcCalls.map(r => r.name)).toEqual([
+      'project_reply_window', 'project_reply_window', 'claim_project_reply', 'record_project_overlap',
+    ])
+    expect(h.state.rpcCalls[3].args).toEqual(h.state.rpcCalls[2].args)
+    expect(h.generateReply).toHaveBeenCalledTimes(1)
+  })
+
   it('uses the real caption without a design link and claims at send time', async () => {
     vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', ARGS.accountId)
     h.generateReply.mockResolvedValueOnce({ text: 'Where?', handoff: false,
@@ -276,9 +353,9 @@ describe('managed enquiry handoff', () => {
     const prompt = h.generateReply.mock.calls[0][0].systemPrompt
     expect(prompt).toContain('Never claim to have seen')
     expect(prompt).toContain('Never give a price')
-    expect(h.state.rpcCalls.map(item => item.name)).toEqual(['inbound_project_context', 'claim_project_reply', 'record_project_reply'])
-    expect(h.state.rpcCalls[2].args).toMatchObject({ p_inbound: ARGS.inboundMessageId, p_outbound: 'ack-id' })
-    expect(h.state.rpcCalls[1].args).toMatchObject({ p_revision: 'b'.repeat(64),
+    expect(h.state.rpcCalls.map(item => item.name)).toEqual(['project_reply_window', 'project_reply_window', 'claim_project_reply', 'record_project_reply'])
+    expect(h.state.rpcCalls[3].args).toMatchObject({ p_inbound: ARGS.inboundMessageId, p_outbound: 'ack-id' })
+    expect(h.state.rpcCalls[2].args).toMatchObject({ p_revision: 'b'.repeat(64),
       p_decisions: [{ action: 'new_project' }, { action: 'continue_project' }] })
     expect(h.engineSendText.mock.calls[0][0].text).toBe('Where?')
     expect(h.engineSendText).toHaveBeenCalledTimes(1)
@@ -293,7 +370,7 @@ describe('managed enquiry handoff', () => {
     h.generateReply.mockResolvedValueOnce({ handoff: true, text: '', decisions: [{ action:'continue_project' }] })
     await dispatchInboundToAiReply(ARGS)
     expect(h.state.rpcCalls.map(item => item.name)).toEqual([
-      'inbound_project_context', 'route_project_handoff', 'claim_ai_handoff_ack', 'finish_ai_handoff_ack',
+      'project_reply_window', 'project_reply_window', 'route_project_handoff', 'claim_ai_handoff_ack', 'finish_ai_handoff_ack',
     ])
     expect(h.engineSendText).toHaveBeenCalledTimes(1)
     expect(JSON.stringify([h.state.rpcCalls, h.generateReply.mock.calls, h.retrieveKnowledge.mock.calls]))
@@ -307,9 +384,9 @@ describe('managed enquiry handoff', () => {
     await dispatchInboundToAiReply(ARGS)
     expect(h.generateReply).toHaveBeenCalledOnce()
     expect(h.state.rpcCalls.map(item => item.name)).toEqual([
-      'inbound_project_context', 'route_ai_handoff', 'claim_ai_handoff_ack', 'finish_ai_handoff_ack',
+      'project_reply_window', 'project_reply_window', 'route_ai_handoff', 'claim_ai_handoff_ack', 'finish_ai_handoff_ack',
     ])
-    expect(h.state.rpcCalls[1].args).toMatchObject({ p_reason: 'provider_error' })
+    expect(h.state.rpcCalls[2].args).toMatchObject({ p_reason: 'provider_error' })
     expect(h.engineSendText.mock.calls[0][0].text).not.toContain('Unverified response')
   })
 
@@ -321,6 +398,84 @@ describe('managed enquiry handoff', () => {
     await dispatchInboundToAiReply(ARGS)
     expect(h.state.rpcCalls.map(item => item.name)).not.toContain('record_project_reply')
     expect(h.generateReply).toHaveBeenCalledOnce()
+  })
+
+  describe('late out-of-order inputs', () => {
+    const args = { ...ARGS, accountId: 'late-arrival-tests' }
+    const last = { message_id: ARGS.inboundMessageId, sender_type: 'customer', content: 'At the lobby' }
+    const earlier = { message_id: 'caption', sender_type: 'customer', content: 'Replace this bracket' }
+    const first = { handoff: false, text: 'Old draft', decisions: [{ action: 'new_project' }] }
+    const second = { handoff: false, text: 'Updated draft', decisions: [
+      { action: 'new_project' }, { action: 'continue_project' },
+    ] }
+    beforeEach(() => {
+      vi.stubEnv('AI_MANAGED_INTAKE_ACCOUNT_ID', args.accountId)
+      vi.stubEnv('INBOUND_REFERENCE_ACCOUNT_ID', args.accountId)
+      h.state.claim = false
+      h.state.contextRows = [last]
+      h.state.projectStates = [{}, {
+        revision: 'c'.repeat(64), history: [earlier, last], quotes: ['none', 'none'],
+      }]
+    })
+
+    it.each(['reply', 'handoff'])('refreshes a rejected %s once without starting a new wait', async kind => {
+      h.state.staleHandoff = kind === 'handoff'
+      h.generateReply.mockResolvedValueOnce({ ...first, handoff: h.state.staleHandoff })
+        .mockImplementationOnce(async () => {
+          h.state.claim = true
+          return second
+        })
+      await dispatchInboundToAiReply(args)
+      expect(h.delay.mock.calls).toEqual([[5000]])
+      expect(h.generateReply).toHaveBeenCalledTimes(2)
+      expect(h.generateReply.mock.calls[1][0].messages.map((m: { content: string }) => m.content))
+        .toEqual([earlier.content, last.content])
+      const calls = h.state.rpcCalls
+      expect(calls.filter(r => r.name === 'claim_project_reply').at(-1)?.args)
+        .toMatchObject({ p_revision: 'c'.repeat(64), p_decisions: second.decisions })
+      expect(calls.filter(r => r.name === 'record_project_reply')).toHaveLength(1)
+      expect(calls.some(r => r.name === 'claim_ai_handoff_ack')).toBe(false)
+      expect(h.engineSendText.mock.calls.at(-1)?.[0].text).toBe(second.text)
+    })
+
+    it.each(['human', 'newer', 'crossed'])('leaves ownership alone after %s', async reason => {
+      h.generateReply.mockImplementationOnce(async () => {
+        if (reason === 'human') h.state.conv!.assigned_agent_id = 'staff'
+        if (reason === 'newer') h.state.projectStates[0].history = [{ ...last, message_id: 'newer' }]
+        if (reason === 'crossed') h.state.projectStates[0].capture_only = true
+        return first
+      })
+      await dispatchInboundToAiReply(args)
+      expect(h.generateReply).toHaveBeenCalledOnce()
+      expect(h.state.rpcCalls.some(r => r.name === 'record_project_reply' || r.name.includes('handoff'))).toBe(false)
+    })
+
+    it('hands off after a second invalidation instead of drafting forever', async () => {
+      h.generateReply.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+      h.state.projectStates.push({
+        revision: 'd'.repeat(64), history: [{ ...earlier, message_id: 'older' }, earlier, last],
+        quotes: ['none', 'none', 'none'],
+      })
+      await dispatchInboundToAiReply(args)
+      expect(h.generateReply).toHaveBeenCalledTimes(2)
+      expect(h.state.rpcCalls.filter(r => r.name === 'route_ai_handoff')).toHaveLength(1)
+      expect(h.state.rpcCalls.some(r => r.name === 'record_project_reply')).toBe(false)
+    })
+
+    it('never regenerates after an ambiguous send failure', async () => {
+      h.state.claim = true
+      h.generateReply.mockResolvedValueOnce(first)
+      const warn = vi.spyOn(console, 'error').mockImplementation(() => {})
+      h.engineSendText.mockImplementationOnce(async args => {
+        expect(await args.beforeSend()).toBe(true)
+        throw new Error('Transport timed out')
+      })
+      await dispatchInboundToAiReply(args)
+      expect(warn).toHaveBeenCalled()
+      expect(h.generateReply).toHaveBeenCalledOnce()
+      expect(h.engineSendText).toHaveBeenCalledOnce()
+      expect(h.state.rpcCalls.some(r => r.name === 'inbound_project_context')).toBe(false)
+    })
   })
 
   it('keeps the caption path for other providers without requesting project decisions', async () => {
@@ -337,7 +492,7 @@ describe('managed enquiry handoff', () => {
     h.state.conv!.ai_reply_count = 3
     h.state.contextRows = [{ message_id: 'earlier', sender_type: 'customer', content: 'Old question' }]
     await dispatchInboundToAiReply(ARGS)
-    expect(h.state.rpcCalls.map(item => item.name)).toEqual(['inbound_project_context'])
+    expect(h.state.rpcCalls.map(item => item.name)).toEqual(['project_reply_window', 'project_reply_window'])
     expect(h.generateReply).not.toHaveBeenCalled()
     expect(h.engineSendText).not.toHaveBeenCalled()
   })
